@@ -335,6 +335,7 @@ class PlatformApp(tk.Tk):
             table_frame,
             columns=("username", "phone", "role", "active", "created"),
             show="headings",
+            height=6,
             style="Desti.Treeview",
             selectmode="browse",
         )

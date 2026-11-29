@@ -649,7 +649,7 @@ def review_delegated_request(
             if action != "cancel_booking":
                 raise ValueError("暂不支持执行这类代操作。")
 
-            self._cancel_booking_for_admin(
+            _cancel_booking_for_admin(
                 connection,
                 booking,
                 reason,

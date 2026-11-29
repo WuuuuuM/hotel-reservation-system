@@ -573,8 +573,13 @@ class DestiApp(tk.Tk):
             table_frame,
             columns=columns,
             show="headings",
+            height=6,
             style="Desti.Treeview",
             selectmode="browse",
+        )
+        self.result_tree.bind(
+            "<Double-1>",
+            lambda event: self._book_selected_room(),
         )
 
         headings = {
