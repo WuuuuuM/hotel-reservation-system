@@ -1,0 +1,8 @@
+Version: injected
+Source: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\injected\code\models.py
+Return code: 1
+
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:13: info: Confirmed over all paths.
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:14: error: false when calling check_available_rooms(1, 1) (which returns 2)
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:15: error: false when calling check_available_rooms(1, 1) (which returns 2)
+

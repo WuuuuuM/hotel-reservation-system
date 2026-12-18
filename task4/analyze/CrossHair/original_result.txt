@@ -1,0 +1,8 @@
+Version: original
+Source: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\project\code\models.py
+Return code: 0
+
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:13: info: Confirmed over all paths.
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:14: info: Confirmed over all paths.
+C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\analyze\CrossHair\inventory_contract.py:15: info: Confirmed over all paths.
+

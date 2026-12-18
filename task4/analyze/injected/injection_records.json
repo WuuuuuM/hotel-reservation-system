@@ -1,0 +1,26 @@
+[
+    {
+        "id": "BUG-01",
+        "file": "models.py",
+        "description": "剩余库存计算错误",
+        "before": "return self.total_rooms - self.booked_rooms",
+        "after": "return self.total_rooms + self.booked_rooms",
+        "line": 55
+    },
+    {
+        "id": "BUG-02",
+        "file": "hotel_service.py",
+        "description": "入住人数恰好达到上限时无法查询房型",
+        "before": "room_types.max_guests >= ?",
+        "after": "room_types.max_guests > ?",
+        "line": 132
+    },
+    {
+        "id": "BUG-03",
+        "file": "hotel_service.py",
+        "description": "查询结果使用未定义的变量",
+        "before": "return results",
+        "after": "return missing_results",
+        "line": 201
+    }
+]

@@ -1,0 +1,46 @@
+{
+    "original_count": 145,
+    "injected_count": 146,
+    "new_issue_count": 3,
+    "new_issues": [
+        {
+            "type": "error",
+            "module": "hotel_service",
+            "obj": "search_room_types",
+            "line": 201,
+            "column": 15,
+            "endLine": 201,
+            "endColumn": 30,
+            "path": "hotel_service.py",
+            "symbol": "undefined-variable",
+            "message": "Undefined variable 'missing_results'",
+            "message-id": "E0602"
+        },
+        {
+            "type": "refactor",
+            "module": "ui",
+            "obj": "",
+            "line": 1,
+            "column": 0,
+            "endLine": null,
+            "endColumn": null,
+            "path": "ui.py",
+            "symbol": "duplicate-code",
+            "message": "Similar lines in 2 files\n==staff_ui:[12:27]\n==ui:[19:38]\nWHITE = \"#FFFFFF\"\nTEXT = \"#254E50\"\nSUBTEXT = \"#6D8988\"\nBORDER = \"#D5E7E1\"\nBACKGROUND = \"#F5F9F6\"\n\nSTATUS_TEXT = {\n    \"pending\": \"待确认\",\n    \"confirmed\": \"已确认\",\n    \"checked_in\": \"已入住\",\n    \"checked_out\": \"已退房\",\n    \"cancelled\": \"已取消\",\n    \"rejected\": \"已拒绝\",\n}\n",
+            "message-id": "R0801"
+        },
+        {
+            "type": "refactor",
+            "module": "ui",
+            "obj": "",
+            "line": 1,
+            "column": 0,
+            "endLine": null,
+            "endColumn": null,
+            "path": "ui.py",
+            "symbol": "duplicate-code",
+            "message": "Similar lines in 2 files\n==platform_service:[114:162]\n==staff_service:[48:85]\n        user = connection.execute(\n            \"\"\"\n            SELECT id, role\n            FROM users\n            WHERE username = ?\n            \"\"\",\n            (DEMO_STAFF_USERNAME,),\n        ).fetchone()\n\n        if user is None:\n            password_hash = hash_password(DEMO_STAFF_PASSWORD)\n            created_at = datetime.now().isoformat(timespec=\"seconds\")\n\n            connection.execute(\n                \"\"\"\n                INSERT INTO users (\n                    username,\n                    phone,\n                    password_hash,\n                    role,\n                    is_active,\n                    created_at\n                )\n                VALUES (?, ?, ?, ?, ?, ?)\n                \"\"\",\n                (\n                    DEMO_STAFF_USERNAME,\n                    DEMO_STAFF_PHONE,\n                    password_hash,\n                    \"hotel_staff\",\n                    1,\n                    created_at,\n                ),\n            )\n\n            user = connection.execute(\n                \"\"\"",
+            "message-id": "R0801"
+        }
+    ]
+}

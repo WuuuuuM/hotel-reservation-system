@@ -1,0 +1,25 @@
+{
+    "scanned_files": 13,
+    "total_issues": 145,
+    "type_counts": {
+        "convention": 36,
+        "refactor": 46,
+        "warning": 63
+    },
+    "symbol_counts": {
+        "missing-final-newline": 13,
+        "missing-module-docstring": 13,
+        "too-many-arguments": 1,
+        "too-many-positional-arguments": 1,
+        "too-many-locals": 5,
+        "too-many-branches": 1,
+        "too-many-statements": 1,
+        "wrong-import-position": 7,
+        "too-many-instance-attributes": 4,
+        "broad-exception-caught": 27,
+        "attribute-defined-outside-init": 36,
+        "too-many-lines": 1,
+        "missing-function-docstring": 2,
+        "duplicate-code": 33
+    }
+}

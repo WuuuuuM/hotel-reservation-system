@@ -1,0 +1,26 @@
+[
+    {
+        "file": "platform_ui.py",
+        "line": 132,
+        "warning_code": "W0718",
+        "symbol": "broad-exception-caught",
+        "message": "Catching too general exception Exception",
+        "source_context": " 124 |         password_entry.pack(fill=\"x\", pady=(5, 16))\n 125 | \n 126 |         def do_login():\n 127 |             try:\n 128 |                 user = login(\n 129 |                     username_entry.get().strip(),\n 130 |                     password_entry.get(),\n 131 |                 )\n 132 |             except Exception as error:\n 133 |                 messagebox.showerror(\n 134 |                     \"登录失败\",\n 135 |                     f\"登录时发生错误：\\n{error}\",\n 136 |                     parent=self,\n 137 |                 )\n 138 |                 return\n 139 | \n 140 |             if user is None:\n 141 |                 messagebox.showerror(\n 142 |                     \"登录失败\",\n 143 |                     \"用户名或密码不正确。\",\n 144 |                     parent=self,"
+    },
+    {
+        "file": "platform_ui.py",
+        "line": 234,
+        "warning_code": "W0201",
+        "symbol": "attribute-defined-outside-init",
+        "message": "Attribute 'tabs' defined outside __init__",
+        "source_context": " 226 |         tk.Label(\n 227 |             body,\n 228 |             text=\"管理系统账号、配置业务规则，并复核敏感代操作\",\n 229 |             bg=BACKGROUND,\n 230 |             fg=SUBTEXT,\n 231 |             font=(\"Microsoft YaHei UI\", 10),\n 232 |         ).pack(anchor=\"w\", pady=(5, 14))\n 233 | \n 234 |         self.tabs = ttk.Notebook(body)\n 235 |         self.tabs.pack(fill=\"both\", expand=True)\n 236 | \n 237 |         self.account_tab = tk.Frame(self.tabs, bg=BACKGROUND)\n 238 |         self.rule_tab = tk.Frame(self.tabs, bg=BACKGROUND)\n 239 |         self.approval_tab = tk.Frame(self.tabs, bg=BACKGROUND)\n 240 |         self.log_tab = tk.Frame(self.tabs, bg=BACKGROUND)\n 241 | \n 242 |         self.tabs.add(self.account_tab, text=\"账号管理\")\n 243 |         self.tabs.add(self.rule_tab, text=\"平台规则\")\n 244 |         self.tabs.add(self.approval_tab, text=\"代操作复核\")\n 245 |         self.tabs.add(self.log_tab, text=\"全局操作日志\")\n 246 | "
+    },
+    {
+        "file": "platform_ui.py",
+        "line": 389,
+        "warning_code": "W0718",
+        "symbol": "broad-exception-caught",
+        "message": "Catching too general exception Exception",
+        "source_context": " 381 |         ).pack(side=\"right\")\n 382 | \n 383 |     def _load_accounts(self):\n 384 |         if self.admin_user is None or not hasattr(self, \"account_tree\"):\n 385 |             return\n 386 | \n 387 |         try:\n 388 |             self.accounts = platform_service.list_accounts(self.admin_user.id)\n 389 |         except Exception as error:\n 390 |             messagebox.showerror(\"读取账号失败\", str(error), parent=self)\n 391 |             self.accounts = []\n 392 | \n 393 |         for item in self.account_tree.get_children():\n 394 |             self.account_tree.delete(item)\n 395 | \n 396 |         for index, account in enumerate(self.accounts):\n 397 |             active_text = \"启用\" if account[\"is_active\"] else \"停用\"\n 398 |             role_text = ROLE_TEXT.get(account[\"role\"], account[\"role\"])\n 399 | \n 400 |             self.account_tree.insert(\n 401 |                 \"\","
+    }
+]

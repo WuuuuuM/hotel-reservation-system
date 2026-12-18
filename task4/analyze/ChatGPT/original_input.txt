@@ -1,0 +1,2347 @@
+======================================================================
+File: auth_service.py
+======================================================================
+   1 | import hashlib
+   2 | import hmac
+   3 | import secrets
+   4 | import sqlite3
+   5 | 
+   6 | from database import get_connection
+   7 | from models import User
+   8 | 
+   9 | 
+  10 | PASSWORD_ITERATIONS = 310_000
+  11 | 
+  12 | 
+  13 | def hash_password(password):
+  14 |     """把密码转换成加盐后的摘要，数据库里不保存原始密码。"""
+  15 |     salt = secrets.token_bytes(16)
+  16 |     password_bytes = password.encode("utf-8")
+  17 | 
+  18 |     digest = hashlib.pbkdf2_hmac(
+  19 |         "sha256",
+  20 |         password_bytes,
+  21 |         salt,
+  22 |         PASSWORD_ITERATIONS,
+  23 |     )
+  24 | 
+  25 |     return (
+  26 |         f"pbkdf2_sha256${PASSWORD_ITERATIONS}"
+  27 |         f"${salt.hex()}${digest.hex()}"
+  28 |     )
+  29 | 
+  30 | 
+  31 | def verify_password(password, saved_value):
+  32 |     """检查输入的密码是否与保存的密码摘要匹配。"""
+  33 |     try:
+  34 |         algorithm, iterations_text, salt_text, digest_text = (
+  35 |             saved_value.split("$")
+  36 |         )
+  37 | 
+  38 |         if algorithm != "pbkdf2_sha256":
+  39 |             return False
+  40 | 
+  41 |         iterations = int(iterations_text)
+  42 |         salt = bytes.fromhex(salt_text)
+  43 |         saved_digest = bytes.fromhex(digest_text)
+  44 | 
+  45 |         entered_digest = hashlib.pbkdf2_hmac(
+  46 |             "sha256",
+  47 |             password.encode("utf-8"),
+  48 |             salt,
+  49 |             iterations,
+  50 |         )
+  51 | 
+  52 |         return hmac.compare_digest(entered_digest, saved_digest)
+  53 | 
+  54 |     except (ValueError, TypeError):
+  55 |         return False
+  56 | 
+  57 | 
+  58 | def register_customer(username, phone, password):
+  59 |     """注册顾客账号，并返回新建的用户。"""
+  60 |     username = username.strip()
+  61 |     phone = phone.strip()
+  62 | 
+  63 |     if not username or not phone:
+  64 |         raise ValueError("用户名和手机号不能为空。")
+  65 | 
+  66 |     if len(password) < 8:
+  67 |         raise ValueError("密码至少需要 8 个字符。")
+  68 | 
+  69 |     connection = get_connection()
+  70 | 
+  71 |     try:
+  72 |         password_hash = hash_password(password)
+  73 | 
+  74 |         cursor = connection.execute(
+  75 |             """
+  76 |             INSERT INTO users (username, phone, password_hash, role)
+  77 |             VALUES (?, ?, ?, 'customer')
+  78 |             """,
+  79 |             (username, phone, password_hash),
+  80 |         )
+  81 | 
+  82 |         connection.commit()
+  83 | 
+  84 |         return User(
+  85 |             id=cursor.lastrowid,
+  86 |             username=username,
+  87 |             phone=phone,
+  88 |             role="customer",
+  89 |             is_active=True,
+  90 |         )
+  91 | 
+  92 |     except sqlite3.IntegrityError as error:
+  93 |         connection.rollback()
+  94 |         raise ValueError("这个用户名或手机号已经注册。") from error
+  95 | 
+  96 |     finally:
+  97 |         connection.close()
+  98 | 
+  99 | 
+ 100 | def login(username_or_phone, password, expected_role=None):
+ 101 |     """用用户名或手机号登录，验证失败时返回 None。"""
+ 102 |     connection = get_connection()
+ 103 | 
+ 104 |     try:
+ 105 |         user = connection.execute(
+ 106 |             """
+ 107 |             SELECT id, username, phone, password_hash, role, is_active
+ 108 |             FROM users
+ 109 |             WHERE username = ? OR phone = ?
+ 110 |             """,
+ 111 |             (username_or_phone.strip(), username_or_phone.strip()),
+ 112 |         ).fetchone()
+ 113 | 
+ 114 |         if user is None or not user["is_active"]:
+ 115 |             return None
+ 116 | 
+ 117 |         if expected_role and user["role"] != expected_role:
+ 118 |             return None
+ 119 | 
+ 120 |         if not verify_password(password, user["password_hash"]):
+ 121 |             return None
+ 122 | 
+ 123 |         return User(
+ 124 |             id=user["id"],
+ 125 |             username=user["username"],
+ 126 |             phone=user["phone"],
+ 127 |             role=user["role"],
+ 128 |             is_active=bool(user["is_active"]),
+ 129 |         )
+ 130 | 
+ 131 |     finally:
+ 132 |         connection.close()
+
+======================================================================
+File: hotel_service.py
+======================================================================
+   1 | from datetime import date, timedelta
+   2 | 
+   3 | from database import get_connection
+   4 | 
+   5 | 
+   6 | def add_demo_data():
+   7 |     """添加一间上海酒店和三种房型的演示数据。"""
+   8 |     connection = get_connection()
+   9 | 
+  10 |     try:
+  11 |         existing_hotel = connection.execute(
+  12 |             "SELECT id FROM hotels WHERE hotel_code = ?",
+  13 |             ("SH-BUND-001",),
+  14 |         ).fetchone()
+  15 | 
+  16 |         if existing_hotel:
+  17 |             return "演示酒店已经存在，无需重复添加。"
+  18 | 
+  19 |         cursor = connection.execute(
+  20 |             """
+  21 |             INSERT INTO hotels (
+  22 |                 hotel_code, name, city, address, contact_phone
+  23 |             )
+  24 |             VALUES (?, ?, ?, ?, ?)
+  25 |             """,
+  26 |             (
+  27 |                 "SH-BUND-001",
+  28 |                 "外滩澜庭酒店",
+  29 |                 "上海",
+  30 |                 "上海市黄浦区中山东一路附近",
+  31 |                 "021-55550001",
+  32 |             ),
+  33 |         )
+  34 |         hotel_id = cursor.lastrowid
+  35 | 
+  36 |         room_types = [
+  37 |             ("RV-K", "江景大床房", 2, "一张大床，可欣赏江景", 688),
+  38 |             ("CT-T", "庭景双床房", 2, "两张单人床，庭院景观", 528),
+  39 |             ("CT-S", "城景套房", 3, "宽敞套房，可住三位客人", 988),
+  40 |         ]
+  41 | 
+  42 |         start_date = date.today()
+  43 | 
+  44 |         for code, name, max_guests, description, base_price in room_types:
+  45 |             cursor = connection.execute(
+  46 |                 """
+  47 |                 INSERT INTO room_types (
+  48 |                     hotel_id, room_code, name, max_guests, description
+  49 |                 )
+  50 |                 VALUES (?, ?, ?, ?, ?)
+  51 |                 """,
+  52 |                 (hotel_id, code, name, max_guests, description),
+  53 |             )
+  54 |             room_type_id = cursor.lastrowid
+  55 | 
+  56 |             for room_number in range(1, 7):
+  57 |                 connection.execute(
+  58 |                     """
+  59 |                     INSERT INTO rooms (room_type_id, room_number)
+  60 |                     VALUES (?, ?)
+  61 |                     """,
+  62 |                     (room_type_id, f"{code}-{room_number:02d}"),
+  63 |                 )
+  64 | 
+  65 |             for day_offset in range(90):
+  66 |                 stay_date = start_date + timedelta(days=day_offset)
+  67 |                 date_text = stay_date.isoformat()
+  68 |                 price = base_price
+  69 | 
+  70 |                 if stay_date.weekday() >= 5:
+  71 |                     price += 50
+  72 | 
+  73 |                 connection.execute(
+  74 |                     """
+  75 |                     INSERT INTO daily_inventory (
+  76 |                         room_type_id, stay_date, total_rooms, booked_rooms
+  77 |                     )
+  78 |                     VALUES (?, ?, ?, ?)
+  79 |                     """,
+  80 |                     (room_type_id, date_text, 6, 0),
+  81 |                 )
+  82 | 
+  83 |                 connection.execute(
+  84 |                     """
+  85 |                     INSERT INTO daily_prices (
+  86 |                         room_type_id, stay_date, price
+  87 |                     )
+  88 |                     VALUES (?, ?, ?)
+  89 |                     """,
+  90 |                     (room_type_id, date_text, price),
+  91 |                 )
+  92 | 
+  93 |         connection.commit()
+  94 |         return "演示酒店、房型、库存和价格已经添加。"
+  95 | 
+  96 |     except Exception:
+  97 |         connection.rollback()
+  98 |         raise
+  99 | 
+ 100 |     finally:
+ 101 |         connection.close()
+ 102 | 
+ 103 | 
+ 104 | def search_room_types(city, check_in, check_out, guest_count):
+ 105 |     """按城市、日期和入住人数查找可预订房型。"""
+ 106 |     start = date.fromisoformat(check_in)
+ 107 |     end = date.fromisoformat(check_out)
+ 108 | 
+ 109 |     if end <= start:
+ 110 |         raise ValueError("退房日期必须晚于入住日期。")
+ 111 | 
+ 112 |     if guest_count <= 0:
+ 113 |         raise ValueError("入住人数必须大于 0。")
+ 114 | 
+ 115 |     connection = get_connection()
+ 116 |     results = []
+ 117 | 
+ 118 |     try:
+ 119 |         room_types = connection.execute(
+ 120 |             """
+ 121 |             SELECT
+ 122 |                 hotels.name AS hotel_name,
+ 123 |                 hotels.city,
+ 124 |                 room_types.id AS room_type_id,
+ 125 |                 room_types.name AS room_type_name,
+ 126 |                 room_types.max_guests
+ 127 |             FROM room_types
+ 128 |             JOIN hotels ON hotels.id = room_types.hotel_id
+ 129 |             WHERE hotels.city LIKE ?
+ 130 |               AND hotels.is_active = 1
+ 131 |               AND room_types.is_active = 1
+ 132 |               AND room_types.max_guests >= ?
+ 133 |             ORDER BY hotels.name, room_types.name
+ 134 |             """,
+ 135 |             (f"%{city}%", guest_count),
+ 136 |         ).fetchall()
+ 137 | 
+ 138 |         for room_type in room_types:
+ 139 |             available_each_night = []
+ 140 |             total_price = 0
+ 141 |             can_book = True
+ 142 | 
+ 143 |             for day_offset in range((end - start).days):
+ 144 |                 stay_date = start + timedelta(days=day_offset)
+ 145 |                 date_text = stay_date.isoformat()
+ 146 | 
+ 147 |                 inventory = connection.execute(
+ 148 |                     """
+ 149 |                     SELECT total_rooms - booked_rooms AS available_rooms
+ 150 |                     FROM daily_inventory
+ 151 |                     WHERE room_type_id = ? AND stay_date = ?
+ 152 |                     """,
+ 153 |                     (room_type["room_type_id"], date_text),
+ 154 |                 ).fetchone()
+ 155 | 
+ 156 |                 daily_price = connection.execute(
+ 157 |                     """
+ 158 |                     SELECT price
+ 159 |                     FROM daily_prices
+ 160 |                     WHERE room_type_id = ? AND stay_date = ?
+ 161 |                     """,
+ 162 |                     (room_type["room_type_id"], date_text),
+ 163 |                 ).fetchone()
+ 164 | 
+ 165 |                 stopped = connection.execute(
+ 166 |                     """
+ 167 |                     SELECT id
+ 168 |                     FROM stop_sales
+ 169 |                     WHERE room_type_id = ?
+ 170 |                       AND start_date <= ?
+ 171 |                       AND end_date >= ?
+ 172 |                     LIMIT 1
+ 173 |                     """,
+ 174 |                     (room_type["room_type_id"], date_text, date_text),
+ 175 |                 ).fetchone()
+ 176 | 
+ 177 |                 if inventory is None or daily_price is None or stopped:
+ 178 |                     can_book = False
+ 179 |                     break
+ 180 | 
+ 181 |                 if inventory["available_rooms"] < 1:
+ 182 |                     can_book = False
+ 183 |                     break
+ 184 | 
+ 185 |                 available_each_night.append(inventory["available_rooms"])
+ 186 |                 total_price += daily_price["price"]
+ 187 | 
+ 188 |             if can_book:
+ 189 |                 results.append(
+ 190 |                     {
+ 191 |                         "hotel_name": room_type["hotel_name"],
+ 192 |                         "city": room_type["city"],
+ 193 |                         "room_type_id": room_type["room_type_id"],
+ 194 |                         "room_type_name": room_type["room_type_name"],
+ 195 |                         "max_guests": room_type["max_guests"],
+ 196 |                         "available_rooms": min(available_each_night),
+ 197 |                         "total_price": total_price,
+ 198 |                     }
+ 199 |                 )
+ 200 | 
+ 201 |         return results
+ 202 | 
+ 203 |     finally:
+ 204 |         connection.close()
+
+======================================================================
+File: booking_service.py
+======================================================================
+   1 | from datetime import date, datetime
+   2 | import secrets
+   3 | 
+   4 | from database import get_connection
+   5 | from models import Booking
+   6 | 
+   7 | 
+   8 | def create_booking(
+   9 |     customer_id,
+  10 |     room_type_id,
+  11 |     check_in,
+  12 |     check_out,
+  13 |     guest_count,
+  14 |     contact_name,
+  15 |     contact_phone,
+  16 | ):
+  17 |     """创建一笔预订，并占用每晚一间房的库存。"""
+  18 |     start = date.fromisoformat(check_in)
+  19 |     end = date.fromisoformat(check_out)
+  20 | 
+  21 |     if end <= start:
+  22 |         raise ValueError("退房日期必须晚于入住日期。")
+  23 | 
+  24 |     if start < date.today():
+  25 |         raise ValueError("入住日期不能早于今天。")
+  26 | 
+  27 |     if guest_count <= 0:
+  28 |         raise ValueError("入住人数必须大于 0。")
+  29 | 
+  30 |     contact_name = contact_name.strip()
+  31 |     contact_phone = contact_phone.strip()
+  32 | 
+  33 |     if not contact_name or not contact_phone:
+  34 |         raise ValueError("请填写联系人姓名和手机号。")
+  35 | 
+  36 |     connection = get_connection()
+  37 | 
+  38 |     try:
+  39 |         # 先锁定这次写入，避免多人同时预订时超卖。
+  40 |         connection.execute("BEGIN IMMEDIATE")
+  41 | 
+  42 |         customer = connection.execute(
+  43 |             """
+  44 |             SELECT id
+  45 |             FROM users
+  46 |             WHERE id = ? AND role = 'customer' AND is_active = 1
+  47 |             """,
+  48 |             (customer_id,),
+  49 |         ).fetchone()
+  50 | 
+  51 |         if customer is None:
+  52 |             raise ValueError("找不到有效的顾客账号，请重新登录。")
+  53 | 
+  54 |         room_type = connection.execute(
+  55 |             """
+  56 |             SELECT
+  57 |                 room_types.id,
+  58 |                 room_types.max_guests,
+  59 |                 hotels.id AS hotel_id
+  60 |             FROM room_types
+  61 |             JOIN hotels ON hotels.id = room_types.hotel_id
+  62 |             WHERE room_types.id = ?
+  63 |               AND room_types.is_active = 1
+  64 |               AND hotels.is_active = 1
+  65 |             """,
+  66 |             (room_type_id,),
+  67 |         ).fetchone()
+  68 | 
+  69 |         if room_type is None:
+  70 |             raise ValueError("找不到可预订的房型。")
+  71 | 
+  72 |         if guest_count > room_type["max_guests"]:
+  73 |             raise ValueError("入住人数超过该房型的最大接待人数。")
+  74 | 
+  75 |         nightly_records = []
+  76 |         total_amount = 0
+  77 | 
+  78 |         # 逐晚检查库存、价格和停售状态。
+  79 |         for day_offset in range((end - start).days):
+  80 |             stay_date = start.fromordinal(start.toordinal() + day_offset)
+  81 |             date_text = stay_date.isoformat()
+  82 | 
+  83 |             inventory = connection.execute(
+  84 |                 """
+  85 |                 SELECT total_rooms - booked_rooms AS available_rooms
+  86 |                 FROM daily_inventory
+  87 |                 WHERE room_type_id = ? AND stay_date = ?
+  88 |                 """,
+  89 |                 (room_type_id, date_text),
+  90 |             ).fetchone()
+  91 | 
+  92 |             price = connection.execute(
+  93 |                 """
+  94 |                 SELECT price
+  95 |                 FROM daily_prices
+  96 |                 WHERE room_type_id = ? AND stay_date = ?
+  97 |                 """,
+  98 |                 (room_type_id, date_text),
+  99 |             ).fetchone()
+ 100 | 
+ 101 |             stop_sale = connection.execute(
+ 102 |                 """
+ 103 |                 SELECT id
+ 104 |                 FROM stop_sales
+ 105 |                 WHERE room_type_id = ?
+ 106 |                   AND start_date <= ?
+ 107 |                   AND end_date >= ?
+ 108 |                 LIMIT 1
+ 109 |                 """,
+ 110 |                 (room_type_id, date_text, date_text),
+ 111 |             ).fetchone()
+ 112 | 
+ 113 |             if inventory is None or price is None:
+ 114 |                 raise ValueError(f"{date_text} 的库存或价格尚未设置。")
+ 115 | 
+ 116 |             if stop_sale:
+ 117 |                 raise ValueError(f"{date_text} 已停售，暂时不能预订。")
+ 118 | 
+ 119 |             if inventory["available_rooms"] < 1:
+ 120 |                 raise ValueError(f"{date_text} 已无可订房间。")
+ 121 | 
+ 122 |             nightly_records.append(date_text)
+ 123 |             total_amount += price["price"]
+ 124 | 
+ 125 |         # 检查全部通过后，再逐晚占用一间房。
+ 126 |         for date_text in nightly_records:
+ 127 |             result = connection.execute(
+ 128 |                 """
+ 129 |                 UPDATE daily_inventory
+ 130 |                 SET booked_rooms = booked_rooms + 1
+ 131 |                 WHERE room_type_id = ?
+ 132 |                   AND stay_date = ?
+ 133 |                   AND total_rooms - booked_rooms >= 1
+ 134 |                 """,
+ 135 |                 (room_type_id, date_text),
+ 136 |             )
+ 137 | 
+ 138 |             if result.rowcount != 1:
+ 139 |                 raise ValueError(f"{date_text} 的库存刚刚发生变化，请重新查询。")
+ 140 | 
+ 141 |         order_number = (
+ 142 |             f"DT{datetime.now():%y%m%d%H%M%S}"
+ 143 |             f"{secrets.token_hex(2).upper()}"
+ 144 |         )
+ 145 | 
+ 146 |         cursor = connection.execute(
+ 147 |             """
+ 148 |             INSERT INTO bookings (
+ 149 |                 order_number,
+ 150 |                 customer_id,
+ 151 |                 hotel_id,
+ 152 |                 room_type_id,
+ 153 |                 check_in,
+ 154 |                 check_out,
+ 155 |                 guest_count,
+ 156 |                 contact_name,
+ 157 |                 contact_phone,
+ 158 |                 total_amount,
+ 159 |                 status
+ 160 |             )
+ 161 |             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ 162 |             """,
+ 163 |             (
+ 164 |                 order_number,
+ 165 |                 customer_id,
+ 166 |                 room_type["hotel_id"],
+ 167 |                 room_type_id,
+ 168 |                 check_in,
+ 169 |                 check_out,
+ 170 |                 guest_count,
+ 171 |                 contact_name,
+ 172 |                 contact_phone,
+ 173 |                 total_amount,
+ 174 |                 "pending",
+ 175 |             ),
+ 176 |         )
+ 177 |         booking_id = cursor.lastrowid
+ 178 | 
+ 179 |         connection.execute(
+ 180 |             """
+ 181 |             INSERT INTO operation_logs (
+ 182 |                 operator_id, booking_id, action, details
+ 183 |             )
+ 184 |             VALUES (?, ?, ?, ?)
+ 185 |             """,
+ 186 |             (
+ 187 |                 customer_id,
+ 188 |                 booking_id,
+ 189 |                 "create_booking",
+ 190 |                 f"顾客创建订单 {order_number}，状态为待确认。",
+ 191 |             ),
+ 192 |         )
+ 193 | 
+ 194 |         connection.commit()
+ 195 | 
+ 196 |         return Booking(
+ 197 |             id=booking_id,
+ 198 |             order_number=order_number,
+ 199 |             customer_id=customer_id,
+ 200 |             hotel_id=room_type["hotel_id"],
+ 201 |             room_type_id=room_type_id,
+ 202 |             check_in=check_in,
+ 203 |             check_out=check_out,
+ 204 |             guest_count=guest_count,
+ 205 |             contact_name=contact_name,
+ 206 |             contact_phone=contact_phone,
+ 207 |             total_amount=total_amount,
+ 208 |             status="pending",
+ 209 |         )
+ 210 | 
+ 211 |     except Exception:
+ 212 |         connection.rollback()
+ 213 |         raise
+ 214 | 
+ 215 |     finally:
+ 216 |         connection.close()
+ 217 | 
+ 218 | def list_customer_bookings(customer_id):
+ 219 |     """查询某位顾客的订单，最新订单排在前面。"""
+ 220 |     connection = get_connection()
+ 221 | 
+ 222 |     try:
+ 223 |         bookings = connection.execute(
+ 224 |             """
+ 225 |             SELECT
+ 226 |                 bookings.id,
+ 227 |                 bookings.order_number,
+ 228 |                 hotels.name AS hotel_name,
+ 229 |                 room_types.name AS room_type_name,
+ 230 |                 bookings.check_in,
+ 231 |                 bookings.check_out,
+ 232 |                 bookings.guest_count,
+ 233 |                 bookings.total_amount,
+ 234 |                 bookings.status,
+ 235 |                 bookings.cancel_reason
+ 236 |             FROM bookings
+ 237 |             JOIN hotels ON hotels.id = bookings.hotel_id
+ 238 |             JOIN room_types ON room_types.id = bookings.room_type_id
+ 239 |             WHERE bookings.customer_id = ?
+ 240 |             ORDER BY bookings.created_at DESC, bookings.id DESC
+ 241 |             """,
+ 242 |             (customer_id,),
+ 243 |         ).fetchall()
+ 244 | 
+ 245 |         return [dict(booking) for booking in bookings]
+ 246 | 
+ 247 |     finally:
+ 248 |         connection.close()
+ 249 | 
+ 250 | 
+ 251 | def cancel_booking(customer_id, order_number, reason):
+ 252 |     """取消本人尚未入住的订单，并释放每晚占用的库存。"""
+ 253 |     reason = reason.strip()
+ 254 | 
+ 255 |     if not reason:
+ 256 |         raise ValueError("请填写取消原因。")
+ 257 | 
+ 258 |     connection = get_connection()
+ 259 | 
+ 260 |     try:
+ 261 |         connection.execute("BEGIN IMMEDIATE")
+ 262 | 
+ 263 |         booking = connection.execute(
+ 264 |             """
+ 265 |             SELECT id, room_type_id, check_in, check_out, status
+ 266 |             FROM bookings
+ 267 |             WHERE order_number = ? AND customer_id = ?
+ 268 |             """,
+ 269 |             (order_number, customer_id),
+ 270 |         ).fetchone()
+ 271 | 
+ 272 |         if booking is None:
+ 273 |             raise ValueError("找不到属于当前顾客的这笔订单。")
+ 274 | 
+ 275 |         if booking["status"] not in ("pending", "confirmed"):
+ 276 |             raise ValueError("这笔订单当前状态不能取消。")
+ 277 | 
+ 278 |         if booking["check_in"] <= date.today().isoformat():
+ 279 |             raise ValueError("入住当天或入住后不能通过此功能取消订单。")
+ 280 | 
+ 281 |         start = date.fromisoformat(booking["check_in"])
+ 282 |         end = date.fromisoformat(booking["check_out"])
+ 283 | 
+ 284 |         for day_offset in range((end - start).days):
+ 285 |             stay_date = start.fromordinal(start.toordinal() + day_offset)
+ 286 | 
+ 287 |             result = connection.execute(
+ 288 |                 """
+ 289 |                 UPDATE daily_inventory
+ 290 |                 SET booked_rooms = booked_rooms - 1
+ 291 |                 WHERE room_type_id = ?
+ 292 |                   AND stay_date = ?
+ 293 |                   AND booked_rooms > 0
+ 294 |                 """,
+ 295 |                 (booking["room_type_id"], stay_date.isoformat()),
+ 296 |             )
+ 297 | 
+ 298 |             if result.rowcount != 1:
+ 299 |                 raise ValueError(
+ 300 |                     f"{stay_date.isoformat()} 的库存记录异常，"
+ 301 |                     "取消操作已停止。"
+ 302 |                 )
+ 303 | 
+ 304 |         connection.execute(
+ 305 |             """
+ 306 |             UPDATE bookings
+ 307 |             SET status = 'cancelled',
+ 308 |                 cancel_reason = ?
+ 309 |             WHERE id = ?
+ 310 |             """,
+ 311 |             (reason, booking["id"]),
+ 312 |         )
+ 313 | 
+ 314 |         connection.execute(
+ 315 |             """
+ 316 |             INSERT INTO operation_logs (
+ 317 |                 operator_id, booking_id, action, details
+ 318 |             )
+ 319 |             VALUES (?, ?, ?, ?)
+ 320 |             """,
+ 321 |             (
+ 322 |                 customer_id,
+ 323 |                 booking["id"],
+ 324 |                 "cancel_booking",
+ 325 |                 f"顾客取消订单 {order_number}。原因：{reason}",
+ 326 |             ),
+ 327 |         )
+ 328 | 
+ 329 |         connection.commit()
+ 330 |         return f"订单 {order_number} 已取消，房间库存已释放。"
+ 331 | 
+ 332 |     except Exception:
+ 333 |         connection.rollback()
+ 334 |         raise
+ 335 | 
+ 336 |     finally:
+ 337 |         connection.close()
+
+======================================================================
+File: staff_service.py
+======================================================================
+   1 | from datetime import date, datetime, timedelta
+   2 | 
+   3 | from auth_service import hash_password
+   4 | from database import get_connection
+   5 | 
+   6 | 
+   7 | # 演示用员工账号。只用于课程原型，不要用于真实系统。
+   8 | DEMO_STAFF_USERNAME = "desti_staff"
+   9 | DEMO_STAFF_PASSWORD = "DestiStaff123"
+  10 | DEMO_STAFF_PHONE = "13800000002"
+  11 | 
+  12 | 
+  13 | def ensure_demo_staff_account():
+  14 |     """
+  15 |     为演示系统准备一名酒店员工，并将其关联到第一家营业中的酒店。
+  16 | 
+  17 |     当前演示数据只有一家酒店，因此员工账号关联到这家酒店。
+  18 |     """
+  19 |     connection = get_connection()
+  20 | 
+  21 |     try:
+  22 |         connection.execute(
+  23 |             """
+  24 |             CREATE TABLE IF NOT EXISTS hotel_staff_permissions (
+  25 |                 user_id INTEGER PRIMARY KEY,
+  26 |                 hotel_id INTEGER NOT NULL,
+  27 |                 created_at TEXT NOT NULL,
+  28 |                 FOREIGN KEY (user_id) REFERENCES users(id),
+  29 |                 FOREIGN KEY (hotel_id) REFERENCES hotels(id)
+  30 |             )
+  31 |             """
+  32 |         )
+  33 | 
+  34 |         hotel = connection.execute(
+  35 |             """
+  36 |             SELECT id
+  37 |             FROM hotels
+  38 |             WHERE is_active = 1
+  39 |             ORDER BY id
+  40 |             LIMIT 1
+  41 |             """
+  42 |         ).fetchone()
+  43 | 
+  44 |         if hotel is None:
+  45 |             raise ValueError("数据库里还没有营业中的酒店，请先添加演示酒店数据。")
+  46 | 
+  47 |         hotel_id = hotel[0]
+  48 | 
+  49 |         user = connection.execute(
+  50 |             """
+  51 |             SELECT id, role
+  52 |             FROM users
+  53 |             WHERE username = ?
+  54 |             """,
+  55 |             (DEMO_STAFF_USERNAME,),
+  56 |         ).fetchone()
+  57 | 
+  58 |         if user is None:
+  59 |             password_hash = hash_password(DEMO_STAFF_PASSWORD)
+  60 |             created_at = datetime.now().isoformat(timespec="seconds")
+  61 | 
+  62 |             connection.execute(
+  63 |                 """
+  64 |                 INSERT INTO users (
+  65 |                     username,
+  66 |                     phone,
+  67 |                     password_hash,
+  68 |                     role,
+  69 |                     is_active,
+  70 |                     created_at
+  71 |                 )
+  72 |                 VALUES (?, ?, ?, ?, ?, ?)
+  73 |                 """,
+  74 |                 (
+  75 |                     DEMO_STAFF_USERNAME,
+  76 |                     DEMO_STAFF_PHONE,
+  77 |                     password_hash,
+  78 |                     "hotel_staff",
+  79 |                     1,
+  80 |                     created_at,
+  81 |                 ),
+  82 |             )
+  83 | 
+  84 |             user = connection.execute(
+  85 |                 """
+  86 |                 SELECT id, role
+  87 |                 FROM users
+  88 |                 WHERE username = ?
+  89 |                 """,
+  90 |                 (DEMO_STAFF_USERNAME,),
+  91 |             ).fetchone()
+  92 | 
+  93 |         if user[1] != "hotel_staff":
+  94 |             raise ValueError(
+  95 |                 f"用户名 {DEMO_STAFF_USERNAME} 已被其他角色使用，"
+  96 |                 "请修改演示员工账号名称。"
+  97 |             )
+  98 | 
+  99 |         user_id = user[0]
+ 100 | 
+ 101 |         connection.execute(
+ 102 |             """
+ 103 |             INSERT OR IGNORE INTO hotel_staff_permissions (
+ 104 |                 user_id,
+ 105 |                 hotel_id,
+ 106 |                 created_at
+ 107 |             )
+ 108 |             VALUES (?, ?, ?)
+ 109 |             """,
+ 110 |             (
+ 111 |                 user_id,
+ 112 |                 hotel_id,
+ 113 |                 datetime.now().isoformat(timespec="seconds"),
+ 114 |             ),
+ 115 |         )
+ 116 | 
+ 117 |         connection.commit()
+ 118 |         return {
+ 119 |             "user_id": user_id,
+ 120 |             "hotel_id": hotel_id,
+ 121 |             "username": DEMO_STAFF_USERNAME,
+ 122 |         }
+ 123 | 
+ 124 |     finally:
+ 125 |         connection.close()
+ 126 | 
+ 127 | 
+ 128 | def _get_staff_hotel_id(connection, staff_user_id):
+ 129 |     """检查账号是否为有效酒店员工，并返回该员工管理的酒店编号。"""
+ 130 |     user = connection.execute(
+ 131 |         """
+ 132 |         SELECT role, is_active
+ 133 |         FROM users
+ 134 |         WHERE id = ?
+ 135 |         """,
+ 136 |         (staff_user_id,),
+ 137 |     ).fetchone()
+ 138 | 
+ 139 |     if user is None:
+ 140 |         raise ValueError("找不到当前用户。")
+ 141 | 
+ 142 |     if user[0] != "hotel_staff":
+ 143 |         raise PermissionError("当前账号不是酒店工作人员账号。")
+ 144 | 
+ 145 |     if not user[1]:
+ 146 |         raise PermissionError("当前账号已停用。")
+ 147 | 
+ 148 |     permission = connection.execute(
+ 149 |         """
+ 150 |         SELECT hotel_id
+ 151 |         FROM hotel_staff_permissions
+ 152 |         WHERE user_id = ?
+ 153 |         """,
+ 154 |         (staff_user_id,),
+ 155 |     ).fetchone()
+ 156 | 
+ 157 |     if permission is None:
+ 158 |         raise PermissionError("当前员工账号还没有关联酒店。")
+ 159 | 
+ 160 |     return permission[0]
+ 161 | 
+ 162 | 
+ 163 | def list_staff_bookings(staff_user_id, status=None):
+ 164 |     """查询当前员工所管理酒店的订单。"""
+ 165 |     connection = get_connection()
+ 166 | 
+ 167 |     try:
+ 168 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 169 | 
+ 170 |         sql = """
+ 171 |             SELECT
+ 172 |                 b.id,
+ 173 |                 b.order_number,
+ 174 |                 b.contact_name,
+ 175 |                 b.contact_phone,
+ 176 |                 b.check_in,
+ 177 |                 b.check_out,
+ 178 |                 b.guest_count,
+ 179 |                 b.total_amount,
+ 180 |                 b.status,
+ 181 |                 b.created_at,
+ 182 |                 h.name AS hotel_name,
+ 183 |                 rt.name AS room_type_name
+ 184 |             FROM bookings AS b
+ 185 |             JOIN hotels AS h ON h.id = b.hotel_id
+ 186 |             JOIN room_types AS rt ON rt.id = b.room_type_id
+ 187 |             WHERE b.hotel_id = ?
+ 188 |         """
+ 189 |         parameters = [hotel_id]
+ 190 | 
+ 191 |         if status:
+ 192 |             sql += " AND b.status = ?"
+ 193 |             parameters.append(status)
+ 194 | 
+ 195 |         sql += " ORDER BY b.created_at DESC"
+ 196 | 
+ 197 |         cursor = connection.execute(sql, parameters)
+ 198 |         return [dict(row) for row in cursor.fetchall()]
+ 199 | 
+ 200 |     finally:
+ 201 |         connection.close()
+ 202 | 
+ 203 | 
+ 204 | def decide_booking(staff_user_id, order_number, decision, reason=""):
+ 205 |     """
+ 206 |     审核待确认订单。
+ 207 | 
+ 208 |     decision 可填写 "confirmed" 或 "rejected"。
+ 209 |     拒绝订单时，会释放该订单占用的每日房间库存。
+ 210 |     """
+ 211 |     if decision not in ("confirmed", "rejected"):
+ 212 |         raise ValueError("审核结果只能是 confirmed 或 rejected。")
+ 213 | 
+ 214 |     connection = get_connection()
+ 215 | 
+ 216 |     try:
+ 217 |         connection.execute("BEGIN IMMEDIATE")
+ 218 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 219 | 
+ 220 |         booking = connection.execute(
+ 221 |             """
+ 222 |             SELECT id, room_type_id, check_in, check_out, status
+ 223 |             FROM bookings
+ 224 |             WHERE order_number = ? AND hotel_id = ?
+ 225 |             """,
+ 226 |             (order_number, hotel_id),
+ 227 |         ).fetchone()
+ 228 | 
+ 229 |         if booking is None:
+ 230 |             raise ValueError("找不到这笔订单，或当前员工没有权限处理它。")
+ 231 | 
+ 232 |         booking_id, room_type_id, check_in, check_out, old_status = booking
+ 233 | 
+ 234 |         if old_status != "pending":
+ 235 |             raise ValueError("只有待确认订单可以审核。")
+ 236 | 
+ 237 |         if decision == "rejected":
+ 238 |             current_date = date.fromisoformat(check_in)
+ 239 |             last_date = date.fromisoformat(check_out)
+ 240 | 
+ 241 |             while current_date < last_date:
+ 242 |                 connection.execute(
+ 243 |                     """
+ 244 |                     UPDATE daily_inventory
+ 245 |                     SET booked_rooms =
+ 246 |                         CASE
+ 247 |                             WHEN booked_rooms > 0 THEN booked_rooms - 1
+ 248 |                             ELSE 0
+ 249 |                         END
+ 250 |                     WHERE room_type_id = ? AND stay_date = ?
+ 251 |                     """,
+ 252 |                     (room_type_id, current_date.isoformat()),
+ 253 |                 )
+ 254 |                 current_date += timedelta(days=1)
+ 255 | 
+ 256 |         connection.execute(
+ 257 |             """
+ 258 |             UPDATE bookings
+ 259 |             SET status = ?
+ 260 |             WHERE id = ?
+ 261 |             """,
+ 262 |             (decision, booking_id),
+ 263 |         )
+ 264 | 
+ 265 |         action = "approve_booking" if decision == "confirmed" else "reject_booking"
+ 266 |         details = reason.strip() or f"员工审核结果：{decision}"
+ 267 | 
+ 268 |         _write_operation_log(
+ 269 |             connection,
+ 270 |             staff_user_id,
+ 271 |             booking_id,
+ 272 |             action,
+ 273 |             details,
+ 274 |         )
+ 275 | 
+ 276 |         connection.commit()
+ 277 | 
+ 278 |         if decision == "confirmed":
+ 279 |             return "订单已确认。"
+ 280 |         return "订单已拒绝，对应房间库存已释放。"
+ 281 | 
+ 282 |     except Exception:
+ 283 |         connection.rollback()
+ 284 |         raise
+ 285 | 
+ 286 |     finally:
+ 287 |         connection.close()
+ 288 | 
+ 289 | 
+ 290 | def update_booking_flow(staff_user_id, order_number, action):
+ 291 |     """
+ 292 |     办理入住或退房。
+ 293 | 
+ 294 |     action 可填写 "check_in" 或 "check_out"。
+ 295 |     """
+ 296 |     allowed_actions = {
+ 297 |         "check_in": ("confirmed", "checked_in"),
+ 298 |         "check_out": ("checked_in", "checked_out"),
+ 299 |     }
+ 300 | 
+ 301 |     if action not in allowed_actions:
+ 302 |         raise ValueError("操作只能是 check_in 或 check_out。")
+ 303 | 
+ 304 |     old_status, new_status = allowed_actions[action]
+ 305 |     connection = get_connection()
+ 306 | 
+ 307 |     try:
+ 308 |         connection.execute("BEGIN IMMEDIATE")
+ 309 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 310 | 
+ 311 |         booking = connection.execute(
+ 312 |             """
+ 313 |             SELECT id, status
+ 314 |             FROM bookings
+ 315 |             WHERE order_number = ? AND hotel_id = ?
+ 316 |             """,
+ 317 |             (order_number, hotel_id),
+ 318 |         ).fetchone()
+ 319 | 
+ 320 |         if booking is None:
+ 321 |             raise ValueError("找不到这笔订单，或当前员工没有权限处理它。")
+ 322 | 
+ 323 |         booking_id, current_status = booking
+ 324 | 
+ 325 |         if current_status != old_status:
+ 326 |             raise ValueError(
+ 327 |                 f"当前订单状态是 {current_status}，不能执行这项操作。"
+ 328 |             )
+ 329 | 
+ 330 |         connection.execute(
+ 331 |             """
+ 332 |             UPDATE bookings
+ 333 |             SET status = ?
+ 334 |             WHERE id = ?
+ 335 |             """,
+ 336 |             (new_status, booking_id),
+ 337 |         )
+ 338 | 
+ 339 |         action_name = (
+ 340 |             "check_in" if action == "check_in" else "check_out"
+ 341 |         )
+ 342 |         details = (
+ 343 |             "酒店员工办理入住"
+ 344 |             if action == "check_in"
+ 345 |             else "酒店员工办理退房"
+ 346 |         )
+ 347 | 
+ 348 |         _write_operation_log(
+ 349 |             connection,
+ 350 |             staff_user_id,
+ 351 |             booking_id,
+ 352 |             action_name,
+ 353 |             details,
+ 354 |         )
+ 355 | 
+ 356 |         connection.commit()
+ 357 | 
+ 358 |         if action == "check_in":
+ 359 |             return "入住办理完成。"
+ 360 |         return "退房办理完成。"
+ 361 | 
+ 362 |     except Exception:
+ 363 |         connection.rollback()
+ 364 |         raise
+ 365 | 
+ 366 |     finally:
+ 367 |         connection.close()
+ 368 | 
+ 369 | 
+ 370 | def list_staff_room_types(staff_user_id):
+ 371 |     """查询当前员工管理酒店的房型。"""
+ 372 |     connection = get_connection()
+ 373 | 
+ 374 |     try:
+ 375 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 376 | 
+ 377 |         cursor = connection.execute(
+ 378 |             """
+ 379 |             SELECT id, room_code, name, max_guests, description
+ 380 |             FROM room_types
+ 381 |             WHERE hotel_id = ? AND is_active = 1
+ 382 |             ORDER BY id
+ 383 |             """,
+ 384 |             (hotel_id,),
+ 385 |         )
+ 386 | 
+ 387 |         return [dict(row) for row in cursor.fetchall()]
+ 388 | 
+ 389 |     finally:
+ 390 |         connection.close()
+ 391 | 
+ 392 | 
+ 393 | def update_daily_inventory(
+ 394 |     staff_user_id,
+ 395 |     room_type_id,
+ 396 |     stay_date,
+ 397 |     total_rooms,
+ 398 | ):
+ 399 |     """更新某个房型在指定日期的总房间数。"""
+ 400 |     try:
+ 401 |         date.fromisoformat(stay_date)
+ 402 |     except ValueError as error:
+ 403 |         raise ValueError("日期格式应为 YYYY-MM-DD。") from error
+ 404 | 
+ 405 |     total_rooms = int(total_rooms)
+ 406 | 
+ 407 |     if total_rooms < 0:
+ 408 |         raise ValueError("房间总数不能小于 0。")
+ 409 | 
+ 410 |     connection = get_connection()
+ 411 | 
+ 412 |     try:
+ 413 |         connection.execute("BEGIN IMMEDIATE")
+ 414 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 415 | 
+ 416 |         room_type = connection.execute(
+ 417 |             """
+ 418 |             SELECT id
+ 419 |             FROM room_types
+ 420 |             WHERE id = ? AND hotel_id = ?
+ 421 |             """,
+ 422 |             (room_type_id, hotel_id),
+ 423 |         ).fetchone()
+ 424 | 
+ 425 |         if room_type is None:
+ 426 |             raise PermissionError("当前员工不能管理这个房型。")
+ 427 | 
+ 428 |         inventory = connection.execute(
+ 429 |             """
+ 430 |             SELECT id, booked_rooms
+ 431 |             FROM daily_inventory
+ 432 |             WHERE room_type_id = ? AND stay_date = ?
+ 433 |             """,
+ 434 |             (room_type_id, stay_date),
+ 435 |         ).fetchone()
+ 436 | 
+ 437 |         if inventory is not None and total_rooms < inventory[1]:
+ 438 |             raise ValueError(
+ 439 |                 f"当前已有 {inventory[1]} 间房被预订，"
+ 440 |                 "总房间数不能低于已预订数量。"
+ 441 |             )
+ 442 | 
+ 443 |         if inventory is None:
+ 444 |             connection.execute(
+ 445 |                 """
+ 446 |                 INSERT INTO daily_inventory (
+ 447 |                     room_type_id,
+ 448 |                     stay_date,
+ 449 |                     total_rooms,
+ 450 |                     booked_rooms
+ 451 |                 )
+ 452 |                 VALUES (?, ?, ?, 0)
+ 453 |                 """,
+ 454 |                 (room_type_id, stay_date, total_rooms),
+ 455 |             )
+ 456 |         else:
+ 457 |             connection.execute(
+ 458 |                 """
+ 459 |                 UPDATE daily_inventory
+ 460 |                 SET total_rooms = ?
+ 461 |                 WHERE id = ?
+ 462 |                 """,
+ 463 |                 (total_rooms, inventory[0]),
+ 464 |             )
+ 465 | 
+ 466 |         _write_operation_log(
+ 467 |             connection,
+ 468 |             staff_user_id,
+ 469 |             None,
+ 470 |             "update_inventory",
+ 471 |             f"房型 {room_type_id}，日期 {stay_date}，总房间数改为 {total_rooms}",
+ 472 |         )
+ 473 | 
+ 474 |         connection.commit()
+ 475 |         return "库存已更新。"
+ 476 | 
+ 477 |     except Exception:
+ 478 |         connection.rollback()
+ 479 |         raise
+ 480 | 
+ 481 |     finally:
+ 482 |         connection.close()
+ 483 | 
+ 484 | 
+ 485 | def update_daily_price(staff_user_id, room_type_id, stay_date, price):
+ 486 |     """更新某个房型在指定日期的价格。"""
+ 487 |     try:
+ 488 |         date.fromisoformat(stay_date)
+ 489 |         price = float(price)
+ 490 |     except ValueError as error:
+ 491 |         raise ValueError("请检查日期格式和价格。") from error
+ 492 | 
+ 493 |     if price < 0:
+ 494 |         raise ValueError("价格不能小于 0。")
+ 495 | 
+ 496 |     connection = get_connection()
+ 497 | 
+ 498 |     try:
+ 499 |         connection.execute("BEGIN IMMEDIATE")
+ 500 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 501 | 
+ 502 |         room_type = connection.execute(
+ 503 |             """
+ 504 |             SELECT id
+ 505 |             FROM room_types
+ 506 |             WHERE id = ? AND hotel_id = ?
+ 507 |             """,
+ 508 |             (room_type_id, hotel_id),
+ 509 |         ).fetchone()
+ 510 | 
+ 511 |         if room_type is None:
+ 512 |             raise PermissionError("当前员工不能管理这个房型。")
+ 513 | 
+ 514 |         price_row = connection.execute(
+ 515 |             """
+ 516 |             SELECT id
+ 517 |             FROM daily_prices
+ 518 |             WHERE room_type_id = ? AND stay_date = ?
+ 519 |             """,
+ 520 |             (room_type_id, stay_date),
+ 521 |         ).fetchone()
+ 522 | 
+ 523 |         if price_row is None:
+ 524 |             connection.execute(
+ 525 |                 """
+ 526 |                 INSERT INTO daily_prices (room_type_id, stay_date, price)
+ 527 |                 VALUES (?, ?, ?)
+ 528 |                 """,
+ 529 |                 (room_type_id, stay_date, price),
+ 530 |             )
+ 531 |         else:
+ 532 |             connection.execute(
+ 533 |                 """
+ 534 |                 UPDATE daily_prices
+ 535 |                 SET price = ?
+ 536 |                 WHERE id = ?
+ 537 |                 """,
+ 538 |                 (price, price_row[0]),
+ 539 |             )
+ 540 | 
+ 541 |         _write_operation_log(
+ 542 |             connection,
+ 543 |             staff_user_id,
+ 544 |             None,
+ 545 |             "update_price",
+ 546 |             f"房型 {room_type_id}，日期 {stay_date}，价格改为 {price:.2f}",
+ 547 |         )
+ 548 | 
+ 549 |         connection.commit()
+ 550 |         return "房价已更新。"
+ 551 | 
+ 552 |     except Exception:
+ 553 |         connection.rollback()
+ 554 |         raise
+ 555 | 
+ 556 |     finally:
+ 557 |         connection.close()
+ 558 | 
+ 559 | 
+ 560 | def create_stop_sale(
+ 561 |     staff_user_id,
+ 562 |     room_type_id,
+ 563 |     start_date,
+ 564 |     end_date,
+ 565 |     reason,
+ 566 | ):
+ 567 |     """为某个房型设置停售日期范围。"""
+ 568 |     try:
+ 569 |         start = date.fromisoformat(start_date)
+ 570 |         end = date.fromisoformat(end_date)
+ 571 |     except ValueError as error:
+ 572 |         raise ValueError("日期格式应为 YYYY-MM-DD。") from error
+ 573 | 
+ 574 |     if end < start:
+ 575 |         raise ValueError("停售结束日期不能早于开始日期。")
+ 576 | 
+ 577 |     reason = reason.strip()
+ 578 |     if not reason:
+ 579 |         raise ValueError("请填写停售原因。")
+ 580 | 
+ 581 |     connection = get_connection()
+ 582 | 
+ 583 |     try:
+ 584 |         connection.execute("BEGIN IMMEDIATE")
+ 585 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 586 | 
+ 587 |         room_type = connection.execute(
+ 588 |             """
+ 589 |             SELECT id
+ 590 |             FROM room_types
+ 591 |             WHERE id = ? AND hotel_id = ?
+ 592 |             """,
+ 593 |             (room_type_id, hotel_id),
+ 594 |         ).fetchone()
+ 595 | 
+ 596 |         if room_type is None:
+ 597 |             raise PermissionError("当前员工不能管理这个房型。")
+ 598 | 
+ 599 |         connection.execute(
+ 600 |             """
+ 601 |             INSERT INTO stop_sales (
+ 602 |                 room_type_id,
+ 603 |                 start_date,
+ 604 |                 end_date,
+ 605 |                 reason
+ 606 |             )
+ 607 |             VALUES (?, ?, ?, ?)
+ 608 |             """,
+ 609 |             (room_type_id, start_date, end_date, reason),
+ 610 |         )
+ 611 | 
+ 612 |         _write_operation_log(
+ 613 |             connection,
+ 614 |             staff_user_id,
+ 615 |             None,
+ 616 |             "create_stop_sale",
+ 617 |             f"房型 {room_type_id}，{start_date} 至 {end_date}：{reason}",
+ 618 |         )
+ 619 | 
+ 620 |         connection.commit()
+ 621 |         return "停售日期已设置。"
+ 622 | 
+ 623 |     except Exception:
+ 624 |         connection.rollback()
+ 625 |         raise
+ 626 | 
+ 627 |     finally:
+ 628 |         connection.close()
+ 629 | 
+ 630 | 
+ 631 | def list_staff_stop_sales(staff_user_id):
+ 632 |     """查询当前员工酒店的停售记录。"""
+ 633 |     connection = get_connection()
+ 634 | 
+ 635 |     try:
+ 636 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 637 | 
+ 638 |         cursor = connection.execute(
+ 639 |             """
+ 640 |             SELECT
+ 641 |                 s.id,
+ 642 |                 s.room_type_id,
+ 643 |                 rt.name AS room_type_name,
+ 644 |                 s.start_date,
+ 645 |                 s.end_date,
+ 646 |                 s.reason
+ 647 |             FROM stop_sales AS s
+ 648 |             JOIN room_types AS rt ON rt.id = s.room_type_id
+ 649 |             WHERE rt.hotel_id = ?
+ 650 |             ORDER BY s.start_date DESC
+ 651 |             """,
+ 652 |             (hotel_id,),
+ 653 |         )
+ 654 | 
+ 655 |         return [dict(row) for row in cursor.fetchall()]
+ 656 | 
+ 657 |     finally:
+ 658 |         connection.close()
+ 659 | 
+ 660 | 
+ 661 | def remove_stop_sale(staff_user_id, stop_sale_id):
+ 662 |     """删除一条当前员工有权管理的停售记录。"""
+ 663 |     connection = get_connection()
+ 664 | 
+ 665 |     try:
+ 666 |         connection.execute("BEGIN IMMEDIATE")
+ 667 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 668 | 
+ 669 |         stop_sale = connection.execute(
+ 670 |             """
+ 671 |             SELECT s.id
+ 672 |             FROM stop_sales AS s
+ 673 |             JOIN room_types AS rt ON rt.id = s.room_type_id
+ 674 |             WHERE s.id = ? AND rt.hotel_id = ?
+ 675 |             """,
+ 676 |             (stop_sale_id, hotel_id),
+ 677 |         ).fetchone()
+ 678 | 
+ 679 |         if stop_sale is None:
+ 680 |             raise ValueError("找不到这条停售记录，或当前员工无权操作。")
+ 681 | 
+ 682 |         connection.execute(
+ 683 |             "DELETE FROM stop_sales WHERE id = ?",
+ 684 |             (stop_sale_id,),
+ 685 |         )
+ 686 | 
+ 687 |         _write_operation_log(
+ 688 |             connection,
+ 689 |             staff_user_id,
+ 690 |             None,
+ 691 |             "remove_stop_sale",
+ 692 |             f"删除停售记录 {stop_sale_id}",
+ 693 |         )
+ 694 | 
+ 695 |         connection.commit()
+ 696 |         return "停售记录已删除。"
+ 697 | 
+ 698 |     except Exception:
+ 699 |         connection.rollback()
+ 700 |         raise
+ 701 | 
+ 702 |     finally:
+ 703 |         connection.close()
+ 704 | 
+ 705 | 
+ 706 | def get_staff_statistics(staff_user_id):
+ 707 |     """统计当前员工酒店的订单状态数量。"""
+ 708 |     connection = get_connection()
+ 709 | 
+ 710 |     try:
+ 711 |         hotel_id = _get_staff_hotel_id(connection, staff_user_id)
+ 712 | 
+ 713 |         hotel = connection.execute(
+ 714 |             "SELECT name FROM hotels WHERE id = ?",
+ 715 |             (hotel_id,),
+ 716 |         ).fetchone()
+ 717 | 
+ 718 |         rows = connection.execute(
+ 719 |             """
+ 720 |             SELECT status, COUNT(*)
+ 721 |             FROM bookings
+ 722 |             WHERE hotel_id = ?
+ 723 |             GROUP BY status
+ 724 |             """,
+ 725 |             (hotel_id,),
+ 726 |         ).fetchall()
+ 727 | 
+ 728 |         status_counts = {row[0]: row[1] for row in rows}
+ 729 | 
+ 730 |         return {
+ 731 |             "hotel_name": hotel[0] if hotel else "",
+ 732 |             "status_counts": status_counts,
+ 733 |             "total_bookings": sum(status_counts.values()),
+ 734 |         }
+ 735 | 
+ 736 |     finally:
+ 737 |         connection.close()
+ 738 | 
+ 739 | 
+ 740 | def list_staff_operation_logs(staff_user_id):
+ 741 |     """查询当前员工自己的操作日志。"""
+ 742 |     connection = get_connection()
+ 743 | 
+ 744 |     try:
+ 745 |         _get_staff_hotel_id(connection, staff_user_id)
+ 746 | 
+ 747 |         cursor = connection.execute(
+ 748 |             """
+ 749 |             SELECT action, details, created_at
+ 750 |             FROM operation_logs
+ 751 |             WHERE operator_id = ?
+ 752 |             ORDER BY created_at DESC
+ 753 |             LIMIT 100
+ 754 |             """,
+ 755 |             (staff_user_id,),
+ 756 |         )
+ 757 | 
+ 758 |         return [dict(row) for row in cursor.fetchall()]
+ 759 | 
+ 760 |     finally:
+ 761 |         connection.close()
+ 762 | 
+ 763 | 
+ 764 | def _write_operation_log(
+ 765 |     connection,
+ 766 |     operator_id,
+ 767 |     booking_id,
+ 768 |     action,
+ 769 |     details,
+ 770 | ):
+ 771 |     """向操作日志表写入一条记录。"""
+ 772 |     connection.execute(
+ 773 |         """
+ 774 |         INSERT INTO operation_logs (
+ 775 |             operator_id,
+ 776 |             booking_id,
+ 777 |             action,
+ 778 |             details,
+ 779 |             created_at
+ 780 |         )
+ 781 |         VALUES (?, ?, ?, ?, ?)
+ 782 |         """,
+ 783 |         (
+ 784 |             operator_id,
+ 785 |             booking_id,
+ 786 |             action,
+ 787 |             details,
+ 788 |             datetime.now().isoformat(timespec="seconds"),
+ 789 |         ),
+ 790 |     )
+
+======================================================================
+File: platform_service.py
+======================================================================
+   1 | from datetime import date, datetime, timedelta
+   2 | 
+   3 | from auth_service import hash_password
+   4 | from database import get_connection
+   5 | 
+   6 | 
+   7 | DEMO_ADMIN_USERNAME = "desti_admin"
+   8 | DEMO_ADMIN_PASSWORD = "DestiAdmin123"
+   9 | 
+  10 | DEMO_REVIEWER_USERNAME = "desti_reviewer"
+  11 | DEMO_REVIEWER_PASSWORD = "DestiReview123"
+  12 | 
+  13 | 
+  14 | def ensure_platform_support():
+  15 |     """准备平台规则、代操作审批表和两个演示管理员账号。"""
+  16 |     connection = get_connection()
+  17 | 
+  18 |     try:
+  19 |         connection.execute(
+  20 |             """
+  21 |             CREATE TABLE IF NOT EXISTS hotel_staff_permissions (
+  22 |                 user_id INTEGER PRIMARY KEY,
+  23 |                 hotel_id INTEGER NOT NULL,
+  24 |                 created_at TEXT NOT NULL,
+  25 |                 FOREIGN KEY (user_id) REFERENCES users(id),
+  26 |                 FOREIGN KEY (hotel_id) REFERENCES hotels(id)
+  27 |             )
+  28 |             """
+  29 |         )
+  30 | 
+  31 |         connection.execute(
+  32 |             """
+  33 |             CREATE TABLE IF NOT EXISTS platform_rules (
+  34 |                 rule_key TEXT PRIMARY KEY,
+  35 |                 rule_value TEXT NOT NULL,
+  36 |                 description TEXT NOT NULL,
+  37 |                 updated_by INTEGER,
+  38 |                 updated_at TEXT
+  39 |             )
+  40 |             """
+  41 |         )
+  42 | 
+  43 |         connection.execute(
+  44 |             """
+  45 |             CREATE TABLE IF NOT EXISTS delegated_operation_approvals (
+  46 |                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+  47 |                 action TEXT NOT NULL,
+  48 |                 order_number TEXT NOT NULL,
+  49 |                 reason TEXT NOT NULL,
+  50 |                 requested_by INTEGER NOT NULL,
+  51 |                 reviewed_by INTEGER,
+  52 |                 review_status TEXT NOT NULL DEFAULT 'pending',
+  53 |                 review_note TEXT,
+  54 |                 created_at TEXT NOT NULL,
+  55 |                 reviewed_at TEXT
+  56 |             )
+  57 |             """
+  58 |         )
+  59 | 
+  60 |         now = datetime.now().isoformat(timespec="seconds")
+  61 | 
+  62 |         connection.execute(
+  63 |             """
+  64 |             INSERT OR IGNORE INTO platform_rules
+  65 |                 (rule_key, rule_value, description, updated_at)
+  66 |             VALUES (?, ?, ?, ?)
+  67 |             """,
+  68 |             (
+  69 |                 "require_hotel_approval",
+  70 |                 "false",
+  71 |                 "新订单是否需要酒店工作人员审核",
+  72 |                 now,
+  73 |             ),
+  74 |         )
+  75 | 
+  76 |         connection.execute(
+  77 |             """
+  78 |             INSERT OR IGNORE INTO platform_rules
+  79 |                 (rule_key, rule_value, description, updated_at)
+  80 |             VALUES (?, ?, ?, ?)
+  81 |             """,
+  82 |             (
+  83 |                 "pending_timeout_minutes",
+  84 |                 "10",
+  85 |                 "普通待确认订单的超时时间，单位为分钟",
+  86 |                 now,
+  87 |             ),
+  88 |         )
+  89 | 
+  90 |         _ensure_admin_user(
+  91 |             connection,
+  92 |             DEMO_ADMIN_USERNAME,
+  93 |             "13800000003",
+  94 |             DEMO_ADMIN_PASSWORD,
+  95 |         )
+  96 |         _ensure_admin_user(
+  97 |             connection,
+  98 |             DEMO_REVIEWER_USERNAME,
+  99 |             "13800000004",
+ 100 |             DEMO_REVIEWER_PASSWORD,
+ 101 |         )
+ 102 | 
+ 103 |         connection.commit()
+ 104 | 
+ 105 |     except Exception:
+ 106 |         connection.rollback()
+ 107 |         raise
+ 108 | 
+ 109 |     finally:
+ 110 |         connection.close()
+ 111 | 
+ 112 | 
+ 113 | def _ensure_admin_user(connection, username, phone, password):
+ 114 |     """如果管理员账号不存在，就创建账号。"""
+ 115 |     user = connection.execute(
+ 116 |         """
+ 117 |         SELECT id, role
+ 118 |         FROM users
+ 119 |         WHERE username = ?
+ 120 |         """,
+ 121 |         (username,),
+ 122 |     ).fetchone()
+ 123 | 
+ 124 |     if user is not None:
+ 125 |         if user[1] != "platform_admin":
+ 126 |             raise ValueError(
+ 127 |                 f"用户名 {username} 已被其他角色使用，请修改演示管理员用户名。"
+ 128 |             )
+ 129 |         return user[0]
+ 130 | 
+ 131 |     connection.execute(
+ 132 |         """
+ 133 |         INSERT INTO users (
+ 134 |             username,
+ 135 |             phone,
+ 136 |             password_hash,
+ 137 |             role,
+ 138 |             is_active,
+ 139 |             created_at
+ 140 |         )
+ 141 |         VALUES (?, ?, ?, ?, ?, ?)
+ 142 |         """,
+ 143 |         (
+ 144 |             username,
+ 145 |             phone,
+ 146 |             hash_password(password),
+ 147 |             "platform_admin",
+ 148 |             1,
+ 149 |             datetime.now().isoformat(timespec="seconds"),
+ 150 |         ),
+ 151 |     )
+ 152 | 
+ 153 |     user = connection.execute(
+ 154 |         "SELECT id FROM users WHERE username = ?",
+ 155 |         (username,),
+ 156 |     ).fetchone()
+ 157 | 
+ 158 |     return user[0]
+ 159 | 
+ 160 | 
+ 161 | def _require_platform_admin(connection, admin_user_id):
+ 162 |     """检查当前账号是否为启用状态的平台管理员。"""
+ 163 |     user = connection.execute(
+ 164 |         """
+ 165 |         SELECT role, is_active
+ 166 |         FROM users
+ 167 |         WHERE id = ?
+ 168 |         """,
+ 169 |         (admin_user_id,),
+ 170 |     ).fetchone()
+ 171 | 
+ 172 |     if user is None:
+ 173 |         raise ValueError("找不到当前用户。")
+ 174 | 
+ 175 |     if user[0] != "platform_admin":
+ 176 |         raise PermissionError("当前账号不是平台管理员。")
+ 177 | 
+ 178 |     if not user[1]:
+ 179 |         raise PermissionError("当前管理员账号已停用。")
+ 180 | 
+ 181 | 
+ 182 | def _write_log(connection, operator_id, booking_id, action, details):
+ 183 |     """写入系统操作日志。"""
+ 184 |     connection.execute(
+ 185 |         """
+ 186 |         INSERT INTO operation_logs (
+ 187 |             operator_id,
+ 188 |             booking_id,
+ 189 |             action,
+ 190 |             details,
+ 191 |             created_at
+ 192 |         )
+ 193 |         VALUES (?, ?, ?, ?, ?)
+ 194 |         """,
+ 195 |         (
+ 196 |             operator_id,
+ 197 |             booking_id,
+ 198 |             action,
+ 199 |             details,
+ 200 |             datetime.now().isoformat(timespec="seconds"),
+ 201 |         ),
+ 202 |     )
+ 203 | 
+ 204 | 
+ 205 | def list_accounts(admin_user_id):
+ 206 |     """查询系统账号列表。"""
+ 207 |     connection = get_connection()
+ 208 | 
+ 209 |     try:
+ 210 |         _require_platform_admin(connection, admin_user_id)
+ 211 | 
+ 212 |         cursor = connection.execute(
+ 213 |             """
+ 214 |             SELECT id, username, phone, role, is_active, created_at
+ 215 |             FROM users
+ 216 |             ORDER BY id
+ 217 |             """
+ 218 |         )
+ 219 |         return [dict(row) for row in cursor.fetchall()]
+ 220 | 
+ 221 |     finally:
+ 222 |         connection.close()
+ 223 | 
+ 224 | 
+ 225 | def create_account(
+ 226 |     admin_user_id,
+ 227 |     username,
+ 228 |     phone,
+ 229 |     password,
+ 230 |     role,
+ 231 | ):
+ 232 |     """创建顾客、酒店员工或平台管理员账号。"""
+ 233 |     allowed_roles = ("customer", "hotel_staff", "platform_admin")
+ 234 | 
+ 235 |     username = username.strip()
+ 236 |     phone = phone.strip()
+ 237 | 
+ 238 |     if not username or not phone or not password:
+ 239 |         raise ValueError("用户名、手机号和密码都不能为空。")
+ 240 | 
+ 241 |     if role not in allowed_roles:
+ 242 |         raise ValueError("账号角色不正确。")
+ 243 | 
+ 244 |     connection = get_connection()
+ 245 | 
+ 246 |     try:
+ 247 |         connection.execute("BEGIN IMMEDIATE")
+ 248 |         _require_platform_admin(connection, admin_user_id)
+ 249 | 
+ 250 |         connection.execute(
+ 251 |             """
+ 252 |             INSERT INTO users (
+ 253 |                 username,
+ 254 |                 phone,
+ 255 |                 password_hash,
+ 256 |                 role,
+ 257 |                 is_active,
+ 258 |                 created_at
+ 259 |             )
+ 260 |             VALUES (?, ?, ?, ?, ?, ?)
+ 261 |             """,
+ 262 |             (
+ 263 |                 username,
+ 264 |                 phone,
+ 265 |                 hash_password(password),
+ 266 |                 role,
+ 267 |                 1,
+ 268 |                 datetime.now().isoformat(timespec="seconds"),
+ 269 |             ),
+ 270 |         )
+ 271 | 
+ 272 |         user = connection.execute(
+ 273 |             "SELECT id FROM users WHERE username = ?",
+ 274 |             (username,),
+ 275 |         ).fetchone()
+ 276 |         user_id = user[0]
+ 277 | 
+ 278 |         if role == "hotel_staff":
+ 279 |             hotel = connection.execute(
+ 280 |                 """
+ 281 |                 SELECT id
+ 282 |                 FROM hotels
+ 283 |                 WHERE is_active = 1
+ 284 |                 ORDER BY id
+ 285 |                 LIMIT 1
+ 286 |                 """
+ 287 |             ).fetchone()
+ 288 | 
+ 289 |             if hotel is None:
+ 290 |                 raise ValueError("数据库里还没有营业中的酒店。")
+ 291 | 
+ 292 |             connection.execute(
+ 293 |                 """
+ 294 |                 INSERT OR REPLACE INTO hotel_staff_permissions (
+ 295 |                     user_id,
+ 296 |                     hotel_id,
+ 297 |                     created_at
+ 298 |                 )
+ 299 |                 VALUES (?, ?, ?)
+ 300 |                 """,
+ 301 |                 (
+ 302 |                     user_id,
+ 303 |                     hotel[0],
+ 304 |                     datetime.now().isoformat(timespec="seconds"),
+ 305 |                 ),
+ 306 |             )
+ 307 | 
+ 308 |         _write_log(
+ 309 |             connection,
+ 310 |             admin_user_id,
+ 311 |             None,
+ 312 |             "create_account",
+ 313 |             f"创建账号：{username}，角色：{role}",
+ 314 |         )
+ 315 | 
+ 316 |         connection.commit()
+ 317 |         return "账号已创建。"
+ 318 | 
+ 319 |     except Exception:
+ 320 |         connection.rollback()
+ 321 |         raise
+ 322 | 
+ 323 |     finally:
+ 324 |         connection.close()
+ 325 | 
+ 326 | 
+ 327 | def set_account_active(admin_user_id, account_id, is_active):
+ 328 |     """启用或停用账号。"""
+ 329 |     is_active = int(bool(is_active))
+ 330 |     connection = get_connection()
+ 331 | 
+ 332 |     try:
+ 333 |         connection.execute("BEGIN IMMEDIATE")
+ 334 |         _require_platform_admin(connection, admin_user_id)
+ 335 | 
+ 336 |         account = connection.execute(
+ 337 |             """
+ 338 |             SELECT username, role, is_active
+ 339 |             FROM users
+ 340 |             WHERE id = ?
+ 341 |             """,
+ 342 |             (account_id,),
+ 343 |         ).fetchone()
+ 344 | 
+ 345 |         if account is None:
+ 346 |             raise ValueError("找不到这个账号。")
+ 347 | 
+ 348 |         username, role, old_is_active = account
+ 349 | 
+ 350 |         if account_id == admin_user_id and not is_active:
+ 351 |             raise ValueError("不能停用当前正在使用的管理员账号。")
+ 352 | 
+ 353 |         if role == "platform_admin" and old_is_active and not is_active:
+ 354 |             active_admin_count = connection.execute(
+ 355 |                 """
+ 356 |                 SELECT COUNT(*)
+ 357 |                 FROM users
+ 358 |                 WHERE role = 'platform_admin' AND is_active = 1
+ 359 |                 """
+ 360 |             ).fetchone()[0]
+ 361 | 
+ 362 |             if active_admin_count <= 1:
+ 363 |                 raise ValueError("系统至少需要保留一个启用状态的平台管理员。")
+ 364 | 
+ 365 |         connection.execute(
+ 366 |             "UPDATE users SET is_active = ? WHERE id = ?",
+ 367 |             (is_active, account_id),
+ 368 |         )
+ 369 | 
+ 370 |         action = "activate_account" if is_active else "deactivate_account"
+ 371 |         state_text = "启用" if is_active else "停用"
+ 372 | 
+ 373 |         _write_log(
+ 374 |             connection,
+ 375 |             admin_user_id,
+ 376 |             None,
+ 377 |             action,
+ 378 |             f"{state_text}账号：{username}",
+ 379 |         )
+ 380 | 
+ 381 |         connection.commit()
+ 382 |         return f"账号“{username}”已{state_text}。"
+ 383 | 
+ 384 |     except Exception:
+ 385 |         connection.rollback()
+ 386 |         raise
+ 387 | 
+ 388 |     finally:
+ 389 |         connection.close()
+ 390 | 
+ 391 | 
+ 392 | def list_platform_rules(admin_user_id):
+ 393 |     """查询平台规则。"""
+ 394 |     connection = get_connection()
+ 395 | 
+ 396 |     try:
+ 397 |         _require_platform_admin(connection, admin_user_id)
+ 398 | 
+ 399 |         cursor = connection.execute(
+ 400 |             """
+ 401 |             SELECT rule_key, rule_value, description, updated_at
+ 402 |             FROM platform_rules
+ 403 |             ORDER BY rule_key
+ 404 |             """
+ 405 |         )
+ 406 |         return [dict(row) for row in cursor.fetchall()]
+ 407 | 
+ 408 |     finally:
+ 409 |         connection.close()
+ 410 | 
+ 411 | 
+ 412 | def update_platform_rule(admin_user_id, rule_key, rule_value):
+ 413 |     """修改一条平台规则。"""
+ 414 |     allowed_rules = {
+ 415 |         "require_hotel_approval",
+ 416 |         "pending_timeout_minutes",
+ 417 |     }
+ 418 | 
+ 419 |     if rule_key not in allowed_rules:
+ 420 |         raise ValueError("不支持修改这条平台规则。")
+ 421 | 
+ 422 |     value = str(rule_value).strip()
+ 423 | 
+ 424 |     if rule_key == "require_hotel_approval":
+ 425 |         if value not in ("true", "false"):
+ 426 |             raise ValueError("是否需要酒店审核只能设置为 true 或 false。")
+ 427 | 
+ 428 |     if rule_key == "pending_timeout_minutes":
+ 429 |         try:
+ 430 |             timeout = int(value)
+ 431 |         except ValueError as error:
+ 432 |             raise ValueError("超时时间必须是整数。") from error
+ 433 | 
+ 434 |         if timeout <= 0:
+ 435 |             raise ValueError("超时时间必须大于 0 分钟。")
+ 436 | 
+ 437 |     connection = get_connection()
+ 438 | 
+ 439 |     try:
+ 440 |         connection.execute("BEGIN IMMEDIATE")
+ 441 |         _require_platform_admin(connection, admin_user_id)
+ 442 | 
+ 443 |         connection.execute(
+ 444 |             """
+ 445 |             UPDATE platform_rules
+ 446 |             SET rule_value = ?, updated_by = ?, updated_at = ?
+ 447 |             WHERE rule_key = ?
+ 448 |             """,
+ 449 |             (
+ 450 |                 value,
+ 451 |                 admin_user_id,
+ 452 |                 datetime.now().isoformat(timespec="seconds"),
+ 453 |                 rule_key,
+ 454 |             ),
+ 455 |         )
+ 456 | 
+ 457 |         _write_log(
+ 458 |             connection,
+ 459 |             admin_user_id,
+ 460 |             None,
+ 461 |             "update_platform_rule",
+ 462 |             f"规则 {rule_key} 修改为 {value}",
+ 463 |         )
+ 464 | 
+ 465 |         connection.commit()
+ 466 |         return "平台规则已保存。"
+ 467 | 
+ 468 |     except Exception:
+ 469 |         connection.rollback()
+ 470 |         raise
+ 471 | 
+ 472 |     finally:
+ 473 |         connection.close()
+ 474 | 
+ 475 | 
+ 476 | def create_delegated_request(
+ 477 |     admin_user_id,
+ 478 |     order_number,
+ 479 |     reason,
+ 480 | ):
+ 481 |     """创建一条代顾客取消订单的申请，等待另一名管理员复核。"""
+ 482 |     order_number = order_number.strip()
+ 483 |     reason = reason.strip()
+ 484 | 
+ 485 |     if not order_number:
+ 486 |         raise ValueError("请填写订单号。")
+ 487 | 
+ 488 |     if not reason:
+ 489 |         raise ValueError("请填写代操作原因。")
+ 490 | 
+ 491 |     connection = get_connection()
+ 492 | 
+ 493 |     try:
+ 494 |         connection.execute("BEGIN IMMEDIATE")
+ 495 |         _require_platform_admin(connection, admin_user_id)
+ 496 | 
+ 497 |         booking = connection.execute(
+ 498 |             """
+ 499 |             SELECT id, status
+ 500 |             FROM bookings
+ 501 |             WHERE order_number = ?
+ 502 |             """,
+ 503 |             (order_number,),
+ 504 |         ).fetchone()
+ 505 | 
+ 506 |         if booking is None:
+ 507 |             raise ValueError("找不到这笔订单。")
+ 508 | 
+ 509 |         if booking[1] not in ("pending", "confirmed"):
+ 510 |             raise ValueError("只有待确认或已确认订单可以申请代取消。")
+ 511 | 
+ 512 |         connection.execute(
+ 513 |             """
+ 514 |             INSERT INTO delegated_operation_approvals (
+ 515 |                 action,
+ 516 |                 order_number,
+ 517 |                 reason,
+ 518 |                 requested_by,
+ 519 |                 review_status,
+ 520 |                 created_at
+ 521 |             )
+ 522 |             VALUES (?, ?, ?, ?, ?, ?)
+ 523 |             """,
+ 524 |             (
+ 525 |                 "cancel_booking",
+ 526 |                 order_number,
+ 527 |                 reason,
+ 528 |                 admin_user_id,
+ 529 |                 "pending",
+ 530 |                 datetime.now().isoformat(timespec="seconds"),
+ 531 |             ),
+ 532 |         )
+ 533 | 
+ 534 |         _write_log(
+ 535 |             connection,
+ 536 |             admin_user_id,
+ 537 |             booking[0],
+ 538 |             "create_delegated_request",
+ 539 |             f"申请代取消订单 {order_number}：{reason}",
+ 540 |         )
+ 541 | 
+ 542 |         connection.commit()
+ 543 |         return "代操作申请已提交，等待另一名平台管理员复核。"
+ 544 | 
+ 545 |     except Exception:
+ 546 |         connection.rollback()
+ 547 |         raise
+ 548 | 
+ 549 |     finally:
+ 550 |         connection.close()
+ 551 | 
+ 552 | 
+ 553 | def list_delegated_requests(admin_user_id):
+ 554 |     """查询代操作申请及复核结果。"""
+ 555 |     connection = get_connection()
+ 556 | 
+ 557 |     try:
+ 558 |         _require_platform_admin(connection, admin_user_id)
+ 559 | 
+ 560 |         cursor = connection.execute(
+ 561 |             """
+ 562 |             SELECT
+ 563 |                 a.id,
+ 564 |                 a.action,
+ 565 |                 a.order_number,
+ 566 |                 a.reason,
+ 567 |                 a.requested_by,
+ 568 |                 a.reviewed_by,
+ 569 |                 a.review_status,
+ 570 |                 a.review_note,
+ 571 |                 a.created_at,
+ 572 |                 a.reviewed_at,
+ 573 |                 requester.username AS requester_name,
+ 574 |                 reviewer.username AS reviewer_name
+ 575 |             FROM delegated_operation_approvals AS a
+ 576 |             JOIN users AS requester ON requester.id = a.requested_by
+ 577 |             LEFT JOIN users AS reviewer ON reviewer.id = a.reviewed_by
+ 578 |             ORDER BY a.created_at DESC
+ 579 |             """
+ 580 |         )
+ 581 | 
+ 582 |         return [dict(row) for row in cursor.fetchall()]
+ 583 | 
+ 584 |     finally:
+ 585 |         connection.close()
+ 586 | 
+ 587 | 
+ 588 | def review_delegated_request(
+ 589 |     reviewer_id,
+ 590 |     approval_id,
+ 591 |     decision,
+ 592 |     review_note="",
+ 593 | ):
+ 594 |     """
+ 595 |     复核代操作申请。
+ 596 | 
+ 597 |     decision 为 approved 或 rejected。
+ 598 |     发起申请的管理员不能复核自己的申请。
+ 599 |     """
+ 600 |     if decision not in ("approved", "rejected"):
+ 601 |         raise ValueError("复核结果只能是 approved 或 rejected。")
+ 602 | 
+ 603 |     connection = get_connection()
+ 604 | 
+ 605 |     try:
+ 606 |         connection.execute("BEGIN IMMEDIATE")
+ 607 |         _require_platform_admin(connection, reviewer_id)
+ 608 | 
+ 609 |         request = connection.execute(
+ 610 |             """
+ 611 |             SELECT
+ 612 |                 action,
+ 613 |                 order_number,
+ 614 |                 reason,
+ 615 |                 requested_by,
+ 616 |                 review_status
+ 617 |             FROM delegated_operation_approvals
+ 618 |             WHERE id = ?
+ 619 |             """,
+ 620 |             (approval_id,),
+ 621 |         ).fetchone()
+ 622 | 
+ 623 |         if request is None:
+ 624 |             raise ValueError("找不到这条代操作申请。")
+ 625 | 
+ 626 |         action, order_number, reason, requester_id, current_status = request
+ 627 | 
+ 628 |         if current_status != "pending":
+ 629 |             raise ValueError("这条申请已经处理过。")
+ 630 | 
+ 631 |         if requester_id == reviewer_id:
+ 632 |             raise PermissionError("发起申请的管理员不能复核自己的申请。")
+ 633 | 
+ 634 |         booking = connection.execute(
+ 635 |             """
+ 636 |             SELECT id, room_type_id, check_in, check_out, status
+ 637 |             FROM bookings
+ 638 |             WHERE order_number = ?
+ 639 |             """,
+ 640 |             (order_number,),
+ 641 |         ).fetchone()
+ 642 | 
+ 643 |         if booking is None:
+ 644 |             raise ValueError("申请所关联的订单已经不存在。")
+ 645 | 
+ 646 |         booking_id = booking[0]
+ 647 | 
+ 648 |         if decision == "approved":
+ 649 |             if action != "cancel_booking":
+ 650 |                 raise ValueError("暂不支持执行这类代操作。")
+ 651 | 
+ 652 |             _cancel_booking_for_admin(
+ 653 |                 connection,
+ 654 |                 booking,
+ 655 |                 reason,
+ 656 |             )
+ 657 | 
+ 658 |         connection.execute(
+ 659 |             """
+ 660 |             UPDATE delegated_operation_approvals
+ 661 |             SET
+ 662 |                 reviewed_by = ?,
+ 663 |                 review_status = ?,
+ 664 |                 review_note = ?,
+ 665 |                 reviewed_at = ?
+ 666 |             WHERE id = ?
+ 667 |             """,
+ 668 |             (
+ 669 |                 reviewer_id,
+ 670 |                 decision,
+ 671 |                 review_note.strip(),
+ 672 |                 datetime.now().isoformat(timespec="seconds"),
+ 673 |                 approval_id,
+ 674 |             ),
+ 675 |         )
+ 676 | 
+ 677 |         _write_log(
+ 678 |             connection,
+ 679 |             reviewer_id,
+ 680 |             booking_id,
+ 681 |             "review_delegated_request",
+ 682 |             f"代操作申请 {approval_id} 的复核结果：{decision}。"
+ 683 |             f"说明：{review_note.strip()}",
+ 684 |         )
+ 685 | 
+ 686 |         connection.commit()
+ 687 | 
+ 688 |         if decision == "approved":
+ 689 |             return "申请已通过，订单已取消，房间库存已释放。"
+ 690 |         return "申请已拒绝，订单状态未更改。"
+ 691 | 
+ 692 |     except Exception:
+ 693 |         connection.rollback()
+ 694 |         raise
+ 695 | 
+ 696 |     finally:
+ 697 |         connection.close()
+ 698 | 
+ 699 | 
+ 700 | def _cancel_booking_for_admin(connection, booking, reason):
+ 701 |     """在审批通过后取消订单并释放每晚库存。"""
+ 702 |     booking_id, room_type_id, check_in, check_out, status = booking
+ 703 | 
+ 704 |     if status not in ("pending", "confirmed"):
+ 705 |         raise ValueError("订单状态已变化，不能代为取消。")
+ 706 | 
+ 707 |     check_in_date = date.fromisoformat(check_in)
+ 708 |     if date.today() >= check_in_date:
+ 709 |         raise ValueError("订单已到入住日期，不能通过此代操作取消。")
+ 710 | 
+ 711 |     current_date = check_in_date
+ 712 |     check_out_date = date.fromisoformat(check_out)
+ 713 | 
+ 714 |     while current_date < check_out_date:
+ 715 |         connection.execute(
+ 716 |             """
+ 717 |             UPDATE daily_inventory
+ 718 |             SET booked_rooms =
+ 719 |                 CASE
+ 720 |                     WHEN booked_rooms > 0 THEN booked_rooms - 1
+ 721 |                     ELSE 0
+ 722 |                 END
+ 723 |             WHERE room_type_id = ? AND stay_date = ?
+ 724 |             """,
+ 725 |             (room_type_id, current_date.isoformat()),
+ 726 |         )
+ 727 |         current_date += timedelta(days=1)
+ 728 | 
+ 729 |     connection.execute(
+ 730 |         """
+ 731 |         UPDATE bookings
+ 732 |         SET status = ?, cancel_reason = ?
+ 733 |         WHERE id = ?
+ 734 |         """,
+ 735 |         (
+ 736 |             "cancelled",
+ 737 |             f"平台管理员代操作：{reason}",
+ 738 |             booking_id,
+ 739 |         ),
+ 740 |     )
+ 741 | 
+ 742 |     _write_log(
+ 743 |         connection,
+ 744 |         None,
+ 745 |         booking_id,
+ 746 |         "admin_delegate_cancel_booking",
+ 747 |         f"平台管理员代取消订单，原因：{reason}",
+ 748 |     )
+ 749 | 
+ 750 | 
+ 751 | def list_operation_logs(admin_user_id):
+ 752 |     """查询系统操作日志。"""
+ 753 |     connection = get_connection()
+ 754 | 
+ 755 |     try:
+ 756 |         _require_platform_admin(connection, admin_user_id)
+ 757 | 
+ 758 |         cursor = connection.execute(
+ 759 |             """
+ 760 |             SELECT
+ 761 |                 logs.created_at,
+ 762 |                 users.username AS operator_name,
+ 763 |                 bookings.order_number,
+ 764 |                 logs.action,
+ 765 |                 logs.details
+ 766 |             FROM operation_logs AS logs
+ 767 |             LEFT JOIN users ON users.id = logs.operator_id
+ 768 |             LEFT JOIN bookings ON bookings.id = logs.booking_id
+ 769 |             ORDER BY logs.created_at DESC
+ 770 |             LIMIT 200
+ 771 |             """
+ 772 |         )
+ 773 | 
+ 774 |         return [dict(row) for row in cursor.fetchall()]
+ 775 | 
+ 776 |     finally:
+ 777 |         connection.close()
+
+======================================================================
+File: models.py
+======================================================================
+   1 | from dataclasses import dataclass
+   2 | from typing import Optional
+   3 | 
+   4 | 
+   5 | @dataclass
+   6 | class User:
+   7 |     """系统用户，可以是顾客、酒店员工或平台管理员。"""
+   8 | 
+   9 |     id: Optional[int]
+  10 |     username: str
+  11 |     phone: Optional[str]
+  12 |     role: str
+  13 |     is_active: bool = True
+  14 | 
+  15 | 
+  16 | @dataclass
+  17 | class Hotel:
+  18 |     """酒店基本信息。"""
+  19 | 
+  20 |     id: Optional[int]
+  21 |     hotel_code: str
+  22 |     name: str
+  23 |     city: str
+  24 |     address: str
+  25 |     contact_phone: Optional[str] = None
+  26 |     is_active: bool = True
+  27 | 
+  28 | 
+  29 | @dataclass
+  30 | class RoomType:
+  31 |     """酒店中的一种房型。"""
+  32 | 
+  33 |     id: Optional[int]
+  34 |     hotel_id: int
+  35 |     room_code: str
+  36 |     name: str
+  37 |     max_guests: int
+  38 |     description: Optional[str] = None
+  39 |     is_active: bool = True
+  40 | 
+  41 | 
+  42 | @dataclass
+  43 | class DailyInventory:
+  44 |     """某房型在某一天的房间数量。"""
+  45 | 
+  46 |     id: Optional[int]
+  47 |     room_type_id: int
+  48 |     stay_date: str
+  49 |     total_rooms: int
+  50 |     booked_rooms: int = 0
+  51 | 
+  52 |     @property
+  53 |     def available_rooms(self) -> int:
+  54 |         """计算当天还可以预订的房间数。"""
+  55 |         return self.total_rooms - self.booked_rooms
+  56 | 
+  57 | 
+  58 | @dataclass
+  59 | class DailyPrice:
+  60 |     """某房型在某一天的价格。"""
+  61 | 
+  62 |     id: Optional[int]
+  63 |     room_type_id: int
+  64 |     stay_date: str
+  65 |     price: float
+  66 | 
+  67 | 
+  68 | @dataclass
+  69 | class Booking:
+  70 |     """一笔酒店预订。"""
+  71 | 
+  72 |     id: Optional[int]
+  73 |     order_number: str
+  74 |     customer_id: int
+  75 |     hotel_id: int
+  76 |     room_type_id: int
+  77 |     check_in: str
+  78 |     check_out: str
+  79 |     guest_count: int
+  80 |     contact_name: str
+  81 |     contact_phone: str
+  82 |     total_amount: float
+  83 |     status: str = "pending"
+  84 |     cancel_reason: Optional[str] = None
