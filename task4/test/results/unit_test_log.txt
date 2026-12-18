@@ -1,0 +1,35 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4
+plugins: platformdirs-4.16.0, cov-7.1.0
+[1mcollecting ... [0mcollected 14 items
+
+test/unit/test_hotel_service.py::test_01_normal_search [32mPASSED[0m[32m            [  7%][0m
+test/unit/test_hotel_service.py::test_02_unknown_city [32mPASSED[0m[32m             [ 14%][0m
+test/unit/test_hotel_service.py::test_03_zero_guests [32mPASSED[0m[32m              [ 21%][0m
+test/unit/test_hotel_service.py::test_04_negative_guests [32mPASSED[0m[32m          [ 28%][0m
+test/unit/test_hotel_service.py::test_05_exact_capacity [32mPASSED[0m[32m           [ 35%][0m
+test/unit/test_hotel_service.py::test_06_three_guests [32mPASSED[0m[32m             [ 42%][0m
+test/unit/test_hotel_service.py::test_07_exceed_capacity [32mPASSED[0m[32m          [ 50%][0m
+test/unit/test_hotel_service.py::test_08_same_date [32mPASSED[0m[32m                [ 57%][0m
+test/unit/test_hotel_service.py::test_09_reversed_date [32mPASSED[0m[32m            [ 64%][0m
+test/unit/test_hotel_service.py::test_10_invalid_date [32mPASSED[0m[32m             [ 71%][0m
+test/unit/test_hotel_service.py::test_11_sold_out [32mPASSED[0m[32m                 [ 78%][0m
+test/unit/test_hotel_service.py::test_12_stop_sales [32mPASSED[0m[32m               [ 85%][0m
+test/unit/test_hotel_service.py::test_13_two_night_price [32mPASSED[0m[32m          [ 92%][0m
+test/unit/test_hotel_service.py::test_14_minimum_inventory [32mPASSED[0m[32m        [100%][0m
+
+- generated xml file: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\test\results\unit_results.xml -
+=============================== tests coverage ================================
+_______________ coverage: platform win32, python 3.12.7-final-0 _______________
+
+Name                            Stmts   Miss  Cover   Missing
+-------------------------------------------------------------
+project\code\hotel_service.py      64      4    94%   17, 96-98
+-------------------------------------------------------------
+TOTAL                              64      4    94%
+Coverage HTML written to dir test/results/coverage_html
+Coverage JSON written to file test/results/coverage.json
+[32m============================= [32m[1m14 passed[0m[32m in 1.38s[0m[32m ==============================[0m
+
