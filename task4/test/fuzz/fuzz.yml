@@ -1,0 +1,100 @@
+# Desti酒店预订系统模糊测试
+# 对原始版本及人工缺陷版本分别进行测试
+
+name: Desti Fuzz Testing
+
+run-name: Desti Inventory Fuzz Testing
+
+# 允许从GitHub网页手动启动
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  fuzz:
+
+    name: Inventory Fuzz Testing
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: task4
+
+    steps:
+
+      # 获取项目源码
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # 配置Python环境
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # 安装Atheris
+      - name: Install Atheris
+        run: |
+          python -m pip install -r test/fuzz/requirements-fuzz.txt
+          python -m pip show atheris
+
+      # 在原始程序上运行10000次
+      - name: Fuzz original inventory model
+        env:
+          FUZZ_VERSION: original
+        run: |
+          mkdir -p test/fuzz/results/original
+          python test/fuzz/fuzz_inventory.py -runs=10000 -max_len=2 -seed=42 -artifact_prefix=test/fuzz/results/original/ 2>&1 | tee test/fuzz/results/original/run.log
+        shell: bash
+
+      # 在人工缺陷程序上运行
+      # 允许记录断言失败并继续保存实验材料
+      - name: Fuzz injected inventory model
+        id: injected
+        continue-on-error: true
+        env:
+          FUZZ_VERSION: injected
+        run: |
+          mkdir -p test/fuzz/results/injected
+          python test/fuzz/fuzz_inventory.py -runs=10000 -max_len=2 -seed=42 -artifact_prefix=test/fuzz/results/injected/ 2>&1 | tee test/fuzz/results/injected/run.log
+        shell: bash
+
+      # 确认模糊测试确实生成了失败输入
+      - name: Check generated failure evidence
+        run: |
+          test -s test/fuzz/results/injected/failed_input.bin
+          cat test/fuzz/results/injected/failure_details.json
+
+      # 使用同一输入验证原始程序
+      - name: Replay input on original model
+        run: |
+          python test/fuzz/replay_inventory.py original test/fuzz/results/injected/failed_input.bin | tee test/fuzz/results/replay_original.txt
+        shell: bash
+
+      # 在缺陷程序上复现断言失败
+      - name: Reproduce inventory assertion failure
+        run: |
+          set +e
+          python test/fuzz/replay_inventory.py injected test/fuzz/results/injected/failed_input.bin > test/fuzz/results/replay_injected.txt 2>&1
+          code=$?
+          set -e
+          cat test/fuzz/results/replay_injected.txt
+          test "$code" -ne 0
+          grep -q "AssertionError" test/fuzz/results/replay_injected.txt
+        shell: bash
+
+      # 无论前面是否成功，都尝试保存测试材料
+      - name: Upload fuzz testing evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desti-fuzz-results
+          path: task4/test/fuzz/results/
+          if-no-files-found: warn
+          retention-days: 14
