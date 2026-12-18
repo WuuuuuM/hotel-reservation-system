@@ -1,0 +1,23 @@
+{
+    "1": {
+        "CWE": "CWE-682",
+        "name": "Incorrect Calculation",
+        "File": "analyze/injected/code/models.py",
+        "Line": "55",
+        "At": "return self.total_rooms + self.booked_rooms",
+        "Source": "injected",
+        "BugID": "BUG-01",
+        "Contract": "inventory_contract.py",
+        "FailedContractLines": [
+            14,
+            15
+        ],
+        "Counterexample": {
+            "total_rooms": 1,
+            "booked_rooms": 1,
+            "expected": 0,
+            "actual": 2
+        },
+        "Reason": "剩余库存计算错误，将总房间数减去已预订房间数错误地修改为两者相加。CrossHair生成反例(1, 1)，实际运行确认返回值为2。"
+    }
+}

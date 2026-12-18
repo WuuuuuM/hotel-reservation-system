@@ -1,0 +1,49 @@
+{
+    "Pylint": {
+        "original_reports": 145,
+        "injected_reports": 146,
+        "reviewed_true_positive": 3,
+        "reviewed_false_positive": 0,
+        "other_findings": 1,
+        "detected_injected_bugs": [
+            "BUG-03"
+        ],
+        "missed_injected_bugs": [
+            "BUG-01",
+            "BUG-02"
+        ],
+        "in_scope": 3,
+        "detection_rate": 33.33,
+        "reviewed_false_alarm_share": 0.0
+    },
+    "CrossHair": {
+        "reviewed_true_positive": 1,
+        "reviewed_false_positive": 0,
+        "detected_injected_bugs": [
+            "BUG-01"
+        ],
+        "missed_injected_bugs": [],
+        "out_of_scope": [
+            "BUG-02",
+            "BUG-03"
+        ],
+        "in_scope": 1,
+        "detection_rate": 100.0,
+        "reviewed_false_alarm_share": 0.0
+    },
+    "ChatGPT": {
+        "original_reports": 23,
+        "injected_reports": 22,
+        "reviewed_true_positive": 5,
+        "reviewed_false_positive": 0,
+        "detected_injected_bugs": [
+            "BUG-01",
+            "BUG-02",
+            "BUG-03"
+        ],
+        "missed_injected_bugs": [],
+        "in_scope": 3,
+        "detection_rate": 100.0,
+        "reviewed_false_alarm_share": 0.0
+    }
+}

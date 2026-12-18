@@ -1,0 +1,16 @@
+{
+    "1": {
+        "BugID": "BUG-01",
+        "File": "analyze/injected/code/models.py",
+        "Line": "55",
+        "Description": "剩余房间数计算错误",
+        "Reason": "加法与减法在语法上均合法，工具没有根据酒店库存业务规则判断运算是否正确。"
+    },
+    "2": {
+        "BugID": "BUG-02",
+        "File": "analyze/injected/code/hotel_service.py",
+        "Line": "132",
+        "Description": "入住人数边界条件错误",
+        "Reason": "SQL中的大于和大于等于均为合法运算符，工具未识别其业务含义发生变化。"
+    }
+}

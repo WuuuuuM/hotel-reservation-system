@@ -1,0 +1,11 @@
+{
+    "1": {
+        "name": "attribute-defined-outside-init",
+        "File": "project/code/platform_ui.py",
+        "Line": "234",
+        "Rule": "W0201",
+        "At": "self.tabs = ttk.Notebook(body)",
+        "Reason": "选项卡在后台界面构建过程中创建，后续代码在创建后才使用该属性。工具正确指出了属性定义位置，但未发现由此造成的实际功能错误。",
+        "Category": "规范提示"
+    }
+}

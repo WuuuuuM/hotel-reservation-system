@@ -1,0 +1,55 @@
+{
+    "1": {
+        "CWE": "CWE-20",
+        "name": "Improper Input Validation",
+        "File": "project/code/hotel_service.py",
+        "Line": "112",
+        "At": "if guest_count <= 0:",
+        "Source": "original",
+        "ReportID": "D10",
+        "Reason": "酒店房型查询仅检查入住人数是否大于0，未检查入住人数是否为整数。传入1.5时仍可返回可预订房型。"
+    },
+    "2": {
+        "CWE": "CWE-20",
+        "name": "Non-finite Price Accepted",
+        "File": "project/code/staff_service.py",
+        "Line": "493",
+        "At": "if price < 0:",
+        "Source": "original",
+        "ReportID": "D13",
+        "Reason": "房价转换为浮点数后仅判断是否小于0，正无穷大能够通过检查并写入数据库，造成后续查询结果中的房价异常。"
+    },
+    "3": {
+        "CWE": "CWE-682",
+        "name": "Incorrect Calculation",
+        "File": "analyze/injected/code/models.py",
+        "Line": "55",
+        "At": "return self.total_rooms + self.booked_rooms",
+        "Source": "injected",
+        "BugID": "BUG-01",
+        "ReportID": "BUG-03",
+        "Reason": "剩余房间数应为总房间数减去已预订房间数，错误使用加法导致剩余库存超过总库存。"
+    },
+    "4": {
+        "CWE": "CWE-193",
+        "name": "Boundary Condition Error",
+        "File": "analyze/injected/code/hotel_service.py",
+        "Line": "132",
+        "At": "AND room_types.max_guests > ?",
+        "Source": "injected",
+        "BugID": "BUG-02",
+        "ReportID": "BUG-02",
+        "Reason": "最大入住人数的比较条件由大于等于变为大于，导致恰好达到人数上限的房型被错误排除。"
+    },
+    "5": {
+        "CWE": "N/A",
+        "name": "Undefined Variable",
+        "File": "analyze/injected/code/hotel_service.py",
+        "Line": "201",
+        "At": "return missing_results",
+        "Source": "injected",
+        "BugID": "BUG-03",
+        "ReportID": "BUG-01",
+        "Reason": "函数返回了未定义的missing_results变量，执行该语句时会触发NameError。"
+    }
+}

@@ -1,0 +1,36 @@
+{
+    "1": {
+        "CWE": "CWE-396",
+        "name": "broad-exception-caught",
+        "File": "project/code/platform_ui.py",
+        "Line": "132",
+        "At": "except Exception as error:",
+        "Source": "original",
+        "Rule": "W0718",
+        "Reason": "登录操作使用Exception统一捕获异常，可能使程序内部错误与正常业务异常混在一起，增加错误定位和维护的难度。",
+        "Category": "代码质量问题"
+    },
+    "2": {
+        "CWE": "CWE-396",
+        "name": "broad-exception-caught",
+        "File": "project/code/platform_ui.py",
+        "Line": "389",
+        "At": "except Exception as error:",
+        "Source": "original",
+        "Rule": "W0718",
+        "Reason": "读取账号列表时捕获所有常规异常，出现异常后将账号列表置为空列表，可能掩盖程序内部错误并清空当前展示的数据。",
+        "Category": "代码质量问题"
+    },
+    "3": {
+        "CWE": "N/A",
+        "name": "undefined-variable",
+        "File": "analyze/injected/code/hotel_service.py",
+        "Line": "201",
+        "At": "return missing_results",
+        "Source": "injected",
+        "Rule": "E0602",
+        "BugID": "BUG-03",
+        "Reason": "函数返回了未定义的missing_results变量，执行至该语句时会触发NameError。",
+        "Category": "功能缺陷"
+    }
+}

@@ -1,0 +1,1867 @@
+# 酒店预订系统源代码静态分析报告
+
+## 一、静态分析概述
+
+本次分析依据你提供的 `original_input.txt`，从 Python 软件测试工程师的角度，对酒店预订系统进行静态代码审查，重点检查业务逻辑、数据一致性、输入验证、权限控制和异常处理等方面的问题。
+
+### 1.1 分析范围
+
+| 文件名称 | 代码行数 | 主要功能 |
+|---|---:|---|
+| auth_service.py | 132 | 用户注册、登录、密码验证 |
+| hotel_service.py | 204 | 酒店初始化、房型查询 |
+| booking_service.py | 337 | 创建订单、查询订单、取消订单 |
+| staff_service.py | 790 | 酒店订单审核、入住退房、库存及价格管理 |
+| platform_service.py | 777 | 平台账号管理、规则管理、代操作审批 |
+| models.py | 84 | 数据模型定义 |
+| **合计** | **2324** | |
+
+已对上述六个文件进行 Python 语法编译检查，均通过，未发现语法错误。
+
+本次未运行酒店预订系统，也未执行数据库操作。附件中未提供 `database.py`、完整数据库建表语句及 Tkinter 界面代码，因此涉及数据库约束、界面输入限制和实际运行环境的问题均保留必要的验证条件。
+
+**以下行号均采用附件中各个 Python 文件自身标注的行号，便于直接定位源码。**
+
+### 1.2 缺陷判定标准
+
+| 标识 | 含义 |
+|---|---|
+| A类 | 能够根据所提供的源代码直接确定存在的问题 |
+| B类 | 源代码存在明确风险，但实际影响需要结合数据库、界面或运行测试确认 |
+| 高 | 可能影响订单正确性、库存一致性、账号权限或核心业务 |
+| 中 | 可能导致错误业务结果、输入异常或功能失效 |
+| 低 | 主要影响异常反馈、审计追踪或特殊边界情况 |
+
+### 1.3 分析结果汇总
+
+本次共识别 **23 项问题及潜在风险**，其中 A 类 15 项，B 类 8 项。
+
+| 编号 | 问题描述 | 严重程度 | 判定 |
+|---|---|---|---|
+| D01 | 新订单状态未根据平台审核规则设置 | 高 | A |
+| D02 | 待确认订单超时规则缺少对应处理逻辑 | 高 | A |
+| D03 | 办理入住时未检查实际入住日期 | 高 | A |
+| D04 | 提前退房未处理剩余日期库存 | 高 | B |
+| D05 | 酒店拒绝订单时未检查库存更新结果 | 高 | A |
+| D06 | 管理员代取消订单时未检查库存更新结果 | 高 | A |
+| D07 | 顾客查询及取消订单未重新验证账号有效性 | 高 | A |
+| D08 | 新建酒店员工默认关联第一家酒店 | 高 | A |
+| D09 | 酒店查询允许查询过去的日期 | 中 | A |
+| D10 | 入住人数未限制为整数 | 中 | A |
+| D11 | 手机号缺少有效性检查 | 中 | A |
+| D12 | 管理员创建账号时未执行统一密码长度检查 | 中 | A |
+| D13 | 房价允许非有限浮点数通过校验 | 高 | A |
+| D14 | 浮点数金额计算存在精度风险 | 中 | B |
+| D15 | 房间总数转换可能截断小数 | 中 | A |
+| D16 | 账号启用状态的布尔值转换错误 | 高 | A |
+| D17 | 平台规则更新未检查受影响行数 | 中 | A |
+| D18 | 代取消申请与实际取消条件不一致 | 中 | A |
+| D19 | 用户名与手机号可能产生登录标识冲突 | 中 | B |
+| D20 | 每日库存可能超过实际房间数量 | 高 | B |
+| D21 | 日期格式未统一可能导致库存及停售判断异常 | 高 | B |
+| D22 | 订单编号存在重复风险且缺少重试机制 | 中 | B |
+| D23 | 管理员代取消日志未记录具体操作人员 | 中 | B |
+
+---
+
+# 二、能够通过源代码直接确定的问题（A类）
+
+## D01 新订单状态未根据平台审核规则设置
+
+**文件名称：** `booking_service.py`、`platform_service.py`  
+**函数名称：** `create_booking()`、`ensure_platform_support()`  
+**具体行号：** `booking_service.py` 第146–175、196–209行，`platform_service.py` 第62–74行  
+**问题类型：** 订单状态转换错误、平台规则未生效  
+**严重程度：** 高
+
+### 相关源代码
+
+`platform_service.py` 第69–71行：
+
+```python
+"require_hotel_approval",
+"false",
+"新订单是否需要酒店工作人员审核",
+```
+
+`booking_service.py` 第173–175行：
+
+```python
+total_amount,
+"pending",
+),
+```
+
+第207–208行：
+
+```python
+total_amount=total_amount,
+status="pending",
+```
+
+### 问题原因
+
+平台定义了 `require_hotel_approval` 规则，默认值为 `false`，表示新订单无需酒店工作人员审核。
+
+但是，`create_booking()` 没有读取该规则，直接将所有新订单设置为 `pending`。
+
+数据库写入和返回的订单对象均使用固定状态。
+
+### 可能的触发条件
+
+1. 平台管理员将酒店审核规则设置为 `false`。
+2. 顾客成功提交订单。
+3. 查询新订单状态。
+
+### 预期结果
+
+不需要酒店审核时，新订单应直接进入已确认状态 `confirmed`。
+
+### 实际可能结果
+
+订单仍然进入待确认状态 `pending`，需要酒店工作人员手动审核，平台配置无法在该函数中发挥作用。
+
+### 修复建议
+
+在创建订单的事务中读取审核规则，根据规则统一生成订单状态。
+
+```python
+rule = connection.execute(
+    """
+    SELECT rule_value
+    FROM platform_rules
+    WHERE rule_key = ?
+    """,
+    ("require_hotel_approval",),
+).fetchone()
+
+if rule is None or rule[0] not in ("true", "false"):
+    raise ValueError("酒店审核规则配置异常。")
+
+status = (
+    "pending" if rule[0] == "true"
+    else "confirmed"
+)
+```
+
+数据库插入、返回的 `Booking` 对象及操作日志均应使用同一个 `status` 变量。
+
+---
+
+## D02 待确认订单超时规则缺少对应处理逻辑
+
+**文件名称：** `platform_service.py`、`booking_service.py`  
+**函数名称：** `ensure_platform_support()`、`update_platform_rule()`、`create_booking()`  
+**具体行号：** `platform_service.py` 第76–88、428–435行，`booking_service.py` 第125–139、146–175行  
+**问题类型：** 订单生命周期管理缺陷、库存占用问题  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+"pending_timeout_minutes",
+"10",
+"普通待确认订单的超时时间，单位为分钟",
+```
+
+```python
+if rule_key == "pending_timeout_minutes":
+    try:
+        timeout = int(value)
+```
+
+创建订单时：
+
+```python
+UPDATE daily_inventory
+SET booked_rooms = booked_rooms + 1
+```
+
+### 问题原因
+
+平台提供了待确认订单超时规则，并允许管理员修改超时时间。
+
+但是，在所提供的六个文件中，没有发现读取该超时时间并判断订单是否超时、修改订单状态及释放库存的业务逻辑。
+
+订单进入 `pending` 状态时已经占用库存。
+
+### 可能的触发条件
+
+1. 顾客创建待确认订单。
+2. 平台配置超时时间为10分钟。
+3. 酒店工作人员一直没有审核订单。
+4. 超过10分钟后再次查询库存。
+
+### 预期结果
+
+订单超时后按平台规则关闭，并释放所占用的每日库存。
+
+### 实际可能结果
+
+在已提供的代码范围内，订单会继续保持 `pending` 状态并占用库存。
+
+是否存在附件之外的定时任务，无法通过本次材料确认。
+
+### 修复建议
+
+增加统一的超时订单处理函数，例如：
+
+```python
+def expire_pending_bookings():
+    ...
+```
+
+处理过程应包括：
+
+- 读取平台超时规则。
+- 查询超过时限的待确认订单。
+- 在事务内重新检查订单状态。
+- 逐晚释放库存。
+- 更新订单状态并记录操作日志。
+- 防止同一订单重复释放库存。
+
+---
+
+## D03 办理入住时未检查实际入住日期
+
+**文件名称：** `staff_service.py`  
+**函数名称：** `update_booking_flow()`  
+**具体行号：** 第296–299、311–337行  
+**问题类型：** 订单状态转换错误、日期边界条件遗漏  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+allowed_actions = {
+    "check_in": ("confirmed", "checked_in"),
+    "check_out": ("checked_in", "checked_out"),
+}
+```
+
+```python
+SELECT id, status
+FROM bookings
+WHERE order_number = ? AND hotel_id = ?
+```
+
+```python
+if current_status != old_status:
+    raise ValueError(
+        f"当前订单状态是 {current_status}，不能执行这项操作。"
+    )
+```
+
+### 问题原因
+
+函数仅检查订单当前状态，没有读取订单的 `check_in` 和 `check_out` 日期。
+
+因此，只要状态为 `confirmed`，日期条件便不会阻止入住操作。
+
+### 可能的触发条件
+
+假设当前日期为2026年12月18日，存在以下订单：
+
+| 属性 | 内容 |
+|---|---|
+| 入住日期 | 2026-12-25 |
+| 退房日期 | 2026-12-27 |
+| 当前状态 | confirmed |
+
+工作人员于12月18日办理入住。
+
+### 预期结果
+
+系统应拒绝尚未到达入住日期的普通入住操作。若允许提前入住，应先调整订单日期并检查新增日期的库存。
+
+### 实际可能结果
+
+订单直接变为 `checked_in`，但12月18日对应的库存并未被该订单占用。
+
+同样，已经超过预订退房日期的订单也没有日期校验。
+
+### 修复建议
+
+查询订单时同时获取入住和退房日期。
+
+```python
+SELECT id, status, check_in, check_out
+FROM bookings
+WHERE order_number = ? AND hotel_id = ?
+```
+
+增加日期判断。
+
+```python
+today = date.today()
+
+if action == "check_in":
+    if not (
+        date.fromisoformat(check_in)
+        <= today
+        < date.fromisoformat(check_out)
+    ):
+        raise ValueError("当前日期不在可办理入住的范围内。")
+```
+
+---
+
+## D05 酒店拒绝订单时未检查库存更新结果
+
+**文件名称：** `staff_service.py`  
+**函数名称：** `decide_booking()`  
+**具体行号：** 第237–263、276行  
+**问题类型：** 库存一致性错误、数据库事务检查不足  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+while current_date < last_date:
+    connection.execute(
+        """
+        UPDATE daily_inventory
+        SET booked_rooms =
+            CASE
+                WHEN booked_rooms > 0 THEN booked_rooms - 1
+                ELSE 0
+            END
+        WHERE room_type_id = ? AND stay_date = ?
+        """,
+        (room_type_id, current_date.isoformat()),
+    )
+```
+
+随后直接修改订单状态：
+
+```python
+UPDATE bookings
+SET status = ?
+WHERE id = ?
+```
+
+### 问题原因
+
+库存释放过程中存在两个问题。
+
+- 没有检查 `UPDATE` 语句实际更新了多少条记录。
+- 当 `booked_rooms` 已经为0时，直接将其保持为0，掩盖库存异常。
+
+SQL语句未匹配到记录时不会自动引发数据库异常，因此现有的异常回滚机制无法可靠识别此类错误。
+
+### 可能的触发条件
+
+某订单预订三晚，其中第二晚的库存记录缺失，或者已预订数量异常地变成0。
+
+工作人员拒绝该订单。
+
+### 预期结果
+
+发现某晚库存异常后，应终止整个拒单事务，保持原有订单状态和库存，并提示数据异常。
+
+### 实际可能结果
+
+部分日期的库存正常释放，异常日期未正确处理，订单仍然变为 `rejected` 并提交事务。
+
+### 修复建议
+
+参考 `booking_service.py` 第287–302行中顾客取消订单时的处理方式。
+
+```python
+result = connection.execute(
+    """
+    UPDATE daily_inventory
+    SET booked_rooms = booked_rooms - 1
+    WHERE room_type_id = ?
+      AND stay_date = ?
+      AND booked_rooms > 0
+    """,
+    (room_type_id, current_date.isoformat()),
+)
+
+if result.rowcount != 1:
+    raise ValueError("库存记录异常，拒绝订单操作已停止。")
+```
+
+由现有的 `except` 代码完成事务回滚。
+
+---
+
+## D06 管理员代取消订单时未检查库存更新结果
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `_cancel_booking_for_admin()`  
+**具体行号：** 第714–740行，调用位置第648–656行  
+**问题类型：** 数据一致性错误、事务完整性检查不足  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+while current_date < check_out_date:
+    connection.execute(
+        """
+        UPDATE daily_inventory
+        SET booked_rooms =
+            CASE
+                WHEN booked_rooms > 0 THEN booked_rooms - 1
+                ELSE 0
+            END
+        WHERE room_type_id = ? AND stay_date = ?
+        """,
+```
+
+随后：
+
+```python
+UPDATE bookings
+SET status = ?, cancel_reason = ?
+WHERE id = ?
+```
+
+### 问题原因
+
+管理员代取消订单采用了与酒店拒单类似的库存释放逻辑，同样没有检查受影响行数。
+
+当库存记录不存在或数量异常时，函数仍可继续更新订单状态。
+
+### 可能的触发条件
+
+1. 某笔订单涉及多个住宿日期。
+2. 其中某日库存记录缺失。
+3. 管理员提交代取消申请。
+4. 另一名管理员批准申请。
+
+### 预期结果
+
+库存释放失败时，订单取消和审批操作均应回滚。
+
+### 实际可能结果
+
+审批状态变为通过，订单状态变为已取消，但部分库存记录未得到正确处理。
+
+### 修复建议
+
+将顾客取消、工作人员拒单、管理员代取消中的库存释放逻辑提取为公共函数。
+
+```python
+def release_booking_inventory(
+    connection,
+    room_type_id,
+    check_in,
+    check_out
+):
+    ...
+```
+
+统一使用带有 `booked_rooms > 0` 条件的更新语句，并检查每晚的 `rowcount`。
+
+---
+
+## D07 顾客查询及取消订单未重新验证账号有效性
+
+**文件名称：** `booking_service.py`  
+**函数名称：** `list_customer_bookings()`、`cancel_booking()`  
+**具体行号：** 第218–245、251–279行  
+**问题类型：** 用户身份及操作权限控制缺陷  
+**严重程度：** 高
+
+### 相关源代码
+
+查询订单：
+
+```python
+WHERE bookings.customer_id = ?
+```
+
+取消订单：
+
+```python
+WHERE order_number = ? AND customer_id = ?
+```
+
+对比创建订单时的校验，第44–46行：
+
+```python
+SELECT id
+FROM users
+WHERE id = ? AND role = 'customer' AND is_active = 1
+```
+
+### 问题原因
+
+创建订单时会验证顾客角色和账号启用状态，但查询订单及取消订单时没有执行相同验证。
+
+取消功能已有订单归属校验，但缺少当前账号是否仍然有效的检查。
+
+### 可能的触发条件
+
+1. 顾客登录并创建订单。
+2. 平台管理员停用该顾客账号。
+3. 原登录会话尚未退出。
+4. 顾客继续调用查询或取消订单功能。
+
+### 预期结果
+
+账号被停用后，应阻止其继续使用受限业务功能。
+
+### 实际可能结果
+
+如果界面仍允许调用上述函数，停用账号仍然可以查询自己的订单或取消符合其他条件的订单。
+
+### 修复建议
+
+新增统一的顾客身份验证函数。
+
+```python
+def require_active_customer(connection, customer_id):
+    user = connection.execute(
+        """
+        SELECT id FROM users
+        WHERE id = ?
+          AND role = 'customer'
+          AND is_active = 1
+        """,
+        (customer_id,),
+    ).fetchone()
+
+    if user is None:
+        raise PermissionError("顾客账号无效或已停用。")
+```
+
+所有顾客业务入口统一调用该函数，并保留原有订单归属检查。
+
+---
+
+## D08 新建酒店员工默认关联第一家酒店
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `create_account()`  
+**具体行号：** 第225–233、278–305行  
+**问题类型：** 权限分配错误  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+if role == "hotel_staff":
+    hotel = connection.execute(
+        """
+        SELECT id
+        FROM hotels
+        WHERE is_active = 1
+        ORDER BY id
+        LIMIT 1
+        """
+    ).fetchone()
+```
+
+```python
+user_id,
+hotel[0],
+datetime.now().isoformat(timespec="seconds"),
+```
+
+### 问题原因
+
+创建酒店工作人员账号时，函数没有接收目标酒店ID，而是自动选择ID最小的一家营业中酒店。
+
+### 可能的触发条件
+
+系统中存在酒店A和酒店B，管理员希望为酒店B创建员工账号。
+
+酒店A的ID小于酒店B。
+
+### 预期结果
+
+员工账号应与管理员指定的酒店B关联。
+
+### 实际可能结果
+
+新建员工被分配至酒店A，能够查看和管理酒店A的相关业务数据。
+
+当前单酒店演示环境可能不会暴露该问题。
+
+### 修复建议
+
+增加 `hotel_id` 参数，并验证指定酒店是否存在、是否营业。
+
+```python
+def create_account(
+    admin_user_id,
+    username,
+    phone,
+    password,
+    role,
+    hotel_id=None
+):
+```
+
+```python
+if role == "hotel_staff" and hotel_id is None:
+    raise ValueError("创建酒店员工时必须指定所属酒店。")
+```
+
+---
+
+## D09 酒店查询允许查询过去的日期
+
+**文件名称：** `hotel_service.py`  
+**函数名称：** `search_room_types()`  
+**具体行号：** 第106–113行  
+**问题类型：** 日期边界条件遗漏  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+start = date.fromisoformat(check_in)
+end = date.fromisoformat(check_out)
+
+if end <= start:
+    raise ValueError("退房日期必须晚于入住日期。")
+
+if guest_count <= 0:
+    raise ValueError("入住人数必须大于 0。")
+```
+
+对比 `booking_service.py` 第24–25行：
+
+```python
+if start < date.today():
+    raise ValueError("入住日期不能早于今天。")
+```
+
+### 问题原因
+
+查询房型和创建订单采用了不同的日期校验规则。
+
+### 可能的触发条件
+
+顾客查询昨天入住、明天退房的房型，数据库中仍保留昨天的库存和价格记录。
+
+### 预期结果
+
+查询阶段直接提示入住日期不能早于今天。
+
+### 实际可能结果
+
+查询功能可能返回可订房型，但创建订单时又拒绝该日期。
+
+### 修复建议
+
+在查询函数中增加相同的日期验证。
+
+```python
+if start < date.today():
+    raise ValueError("入住日期不能早于今天。")
+```
+
+建议将查询和预订的公共参数校验提取为独立函数。
+
+---
+
+## D10 入住人数未限制为整数
+
+**文件名称：** `hotel_service.py`、`booking_service.py`  
+**函数名称：** `search_room_types()`、`create_booking()`  
+**具体行号：** `hotel_service.py` 第112–113行，`booking_service.py` 第27–28、72–73行  
+**问题类型：** 输入合法性检查、变量类型错误  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+if guest_count <= 0:
+    raise ValueError("入住人数必须大于 0。")
+```
+
+```python
+if guest_count > room_type["max_guests"]:
+    raise ValueError("入住人数超过该房型的最大接待人数。")
+```
+
+### 问题原因
+
+代码只检查数值范围，没有检查入住人数是否为整数。
+
+Python中的浮点数和布尔值也能参与上述比较。
+
+### 可能的触发条件
+
+```python
+guest_count = 1.5
+```
+
+目标房型最大入住人数为2。
+
+### 预期结果
+
+拒绝非整数入住人数。
+
+### 实际可能结果
+
+`1.5` 可以通过上述两个判断，继续进入数据库操作。最终是否能够保存取决于数据库约束。
+
+### 修复建议
+
+在服务层统一规定入住人数为正整数。
+
+```python
+if type(guest_count) is not int or guest_count <= 0:
+    raise ValueError("入住人数必须为正整数。")
+```
+
+界面输入的字符串应先进行严格的整数解析。
+
+---
+
+## D11 手机号缺少有效性检查
+
+**文件名称：** `auth_service.py`、`booking_service.py`、`platform_service.py`  
+**函数名称：** `register_customer()`、`create_booking()`、`create_account()`  
+**具体行号：** 分别为第60–67、30–34、235–241行  
+**问题类型：** 用户输入合法性检查不足  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+phone = phone.strip()
+
+if not username or not phone:
+    raise ValueError("用户名和手机号不能为空。")
+```
+
+```python
+contact_phone = contact_phone.strip()
+
+if not contact_name or not contact_phone:
+    raise ValueError("请填写联系人姓名和手机号。")
+```
+
+### 问题原因
+
+手机号仅进行了非空检查，没有检查字符内容、长度及格式。
+
+### 可能的触发条件
+
+用户输入以下内容：
+
+```text
+abc
+123
+!!!!!!!!
+```
+
+### 预期结果
+
+系统拒绝明显不符合电话号码格式的数据。
+
+### 实际可能结果
+
+上述输入可以通过当前服务层检查，可能导致顾客无法通过有效手机号联系，影响酒店订单确认。
+
+### 修复建议
+
+根据系统支持的国家和地区制定统一手机号验证规则。
+
+例如，仅支持中国大陆手机号时可使用：
+
+```python
+import re
+
+if not re.fullmatch(r"1[3-9][0-9]{9}", phone):
+    raise ValueError("请输入有效的手机号。")
+```
+
+如果支持国际手机号，应采用对应的国际号码验证规则。
+
+---
+
+## D12 管理员创建账号时未执行统一密码长度检查
+
+**文件名称：** `platform_service.py`、`auth_service.py`  
+**函数名称：** `create_account()`、`register_customer()`  
+**具体行号：** `platform_service.py` 第235–241、263–268行，`auth_service.py` 第66–67行  
+**问题类型：** 身份认证规则不一致  
+**严重程度：** 中
+
+### 相关源代码
+
+顾客自行注册：
+
+```python
+if len(password) < 8:
+    raise ValueError("密码至少需要 8 个字符。")
+```
+
+管理员创建账号：
+
+```python
+if not username or not phone or not password:
+    raise ValueError(...)
+```
+
+```python
+hash_password(password),
+```
+
+### 问题原因
+
+管理员创建账号时只检查密码是否为空，没有执行顾客自行注册时的最小长度要求。
+
+`hash_password()` 本身也没有密码长度验证。
+
+### 可能的触发条件
+
+管理员创建酒店员工或平台管理员账号时，设置密码为单个字符。
+
+### 预期结果
+
+所有账号创建入口均执行统一的密码策略。
+
+### 实际可能结果
+
+单个字符的非空密码可以通过当前函数校验并进入密码哈希处理。
+
+### 修复建议
+
+将密码检查提取为公共函数。
+
+```python
+def validate_password(password):
+    if not isinstance(password, str):
+        raise ValueError("密码格式错误。")
+
+    if len(password) < 8:
+        raise ValueError("密码至少需要8个字符。")
+```
+
+注册和后台创建账号时均调用该函数。
+
+---
+
+## D13 房价允许非有限浮点数通过校验
+
+**文件名称：** `staff_service.py`  
+**函数名称：** `update_daily_price()`  
+**具体行号：** 第487–494、523–538行  
+**问题类型：** 数学计算边界错误、输入合法性检查不足  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+try:
+    date.fromisoformat(stay_date)
+    price = float(price)
+except ValueError as error:
+    ...
+```
+
+```python
+if price < 0:
+    ...
+```
+
+### 问题原因
+
+Python的 `float()` 支持特殊浮点值，例如：
+
+```python
+float("nan")
+float("inf")
+```
+
+其中：
+
+```python
+float("nan") < 0    # False
+float("inf") < 0    # False
+```
+
+因此，仅判断小于0无法保证房价为合法的有限数字。
+
+### 可能的触发条件
+
+工作人员在房价输入框中输入：
+
+```text
+NaN
+Infinity
+1e999
+```
+
+### 预期结果
+
+系统拒绝非有限数值，并要求输入正常房价。
+
+### 实际可能结果
+
+这些输入可以通过服务层的价格检查，随后可能导致数据库写入异常、价格计算异常或订单金额失效。
+
+具体数据库表现需要进一步测试。
+
+### 修复建议
+
+增加有限数检查。
+
+```python
+import math
+
+if not math.isfinite(price) or price < 0:
+    raise ValueError("房价必须为有限的非负数。")
+```
+
+同时根据实际业务限制金额上限及小数位数。
+
+---
+
+## D15 房间总数转换可能截断小数
+
+**文件名称：** `staff_service.py`  
+**函数名称：** `update_daily_inventory()`  
+**具体行号：** 第400–408行  
+**问题类型：** 变量类型转换错误、数学边界条件错误  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+total_rooms = int(total_rooms)
+
+if total_rooms < 0:
+    ...
+```
+
+### 问题原因
+
+当参数为浮点类型时，`int()` 会直接向零截断小数部分。
+
+例如：
+
+```python
+int(5.9)    # 5
+int(-0.5)   # 0
+```
+
+此外，`int(total_rooms)` 位于日期转换的异常处理范围之外。
+
+### 可能的触发条件
+
+调用函数时传入浮点数 `5.9`、`-0.5`，或者字符串 `"5.9"`。
+
+### 预期结果
+
+拒绝所有非整数库存输入，并提供明确的错误提示。
+
+### 实际可能结果
+
+| 输入 | 当前转换结果 |
+|---|---|
+| `5.9` | 5 |
+| `-0.5` | 0 |
+| `"5.9"` | 抛出 ValueError |
+
+尤其是负小数可能在转换后绕过负数检查。
+
+### 修复建议
+
+在转换之前验证输入形式，明确只接受非负整数或合法整数字符串。
+
+```python
+if isinstance(total_rooms, str):
+    if not total_rooms.strip().isascii() or not total_rooms.strip().isdigit():
+        raise ValueError("房间数量必须为非负整数。")
+
+    total_rooms = int(total_rooms.strip())
+
+if type(total_rooms) is not int or total_rooms < 0:
+    raise ValueError("房间数量必须为非负整数。")
+```
+
+---
+
+## D16 账号启用状态的布尔值转换错误
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `set_account_active()`  
+**具体行号：** 第327–330、365–370行  
+**问题类型：** 变量使用错误、逻辑判断错误  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+is_active = int(bool(is_active))
+```
+
+### 问题原因
+
+Python中非空字符串的布尔值均为 `True`，即使字符串内容为 `"0"` 或 `"false"`。
+
+| 输入值 | 转换结果 |
+|---|---:|
+| `False` | 0 |
+| `0` | 0 |
+| `"0"` | 1 |
+| `"false"` | 1 |
+| `"False"` | 1 |
+| `-1` | 1 |
+
+### 可能的触发条件
+
+Tkinter界面或其他调用方使用字符串 `"0"` 表示停用账号。
+
+### 预期结果
+
+账号被停用，数据库中的 `is_active` 更新为0，或者系统明确拒绝不支持的参数类型。
+
+### 实际可能结果
+
+字符串 `"0"` 被转换为1，账号保持启用状态，甚至可能重新启用已停用账号。
+
+该类型转换结果可以直接通过Python语义确定，界面是否传入此类型仍需验证。
+
+### 修复建议
+
+严格限制参数值及类型。
+
+```python
+if type(is_active) not in (bool, int):
+    raise ValueError("账号状态参数类型错误。")
+
+if is_active not in (0, 1):
+    raise ValueError("账号状态只能为0或1。")
+
+is_active = int(is_active)
+```
+
+---
+
+## D17 平台规则更新未检查受影响行数
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `update_platform_rule()`  
+**具体行号：** 第443–466行  
+**问题类型：** 数据库操作结果检查不足  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+connection.execute(
+    """
+    UPDATE platform_rules
+    SET rule_value = ?, updated_by = ?, updated_at = ?
+    WHERE rule_key = ?
+    """,
+```
+
+```python
+connection.commit()
+return "平台规则已保存。"
+```
+
+### 问题原因
+
+函数检查了规则名称是否合法，但没有确认数据库中是否实际存在对应规则记录。
+
+当 `UPDATE` 没有匹配任何记录时，SQLite通常不会因此抛出异常。
+
+### 可能的触发条件
+
+平台规则表存在，但其中某条规则因初始化不完整或数据异常而缺失。
+
+管理员修改该规则。
+
+### 预期结果
+
+系统提示规则不存在或初始化异常，并停止记录成功日志。
+
+### 实际可能结果
+
+数据库没有更新任何规则，系统仍然写入修改日志并返回“平台规则已保存”。
+
+### 修复建议
+
+```python
+result = connection.execute(
+    """
+    UPDATE platform_rules
+    SET rule_value = ?, updated_by = ?, updated_at = ?
+    WHERE rule_key = ?
+    """,
+    parameters,
+)
+
+if result.rowcount != 1:
+    raise ValueError("平台规则不存在或数据异常。")
+```
+
+---
+
+## D18 代取消申请与实际取消条件不一致
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `create_delegated_request()`、`_cancel_booking_for_admin()`  
+**具体行号：** 第497–512、704–709行  
+**问题类型：** 订单审批流程逻辑不一致  
+**严重程度：** 中
+
+### 相关源代码
+
+创建申请时：
+
+```python
+SELECT id, status
+FROM bookings
+WHERE order_number = ?
+```
+
+```python
+if booking[1] not in ("pending", "confirmed"):
+    ...
+```
+
+实际执行取消时：
+
+```python
+check_in_date = date.fromisoformat(check_in)
+
+if date.today() >= check_in_date:
+    ...
+```
+
+### 问题原因
+
+提交代取消申请时仅检查订单状态，执行代取消操作时还会检查入住日期。
+
+因此，已经不满足取消日期条件的订单仍可能进入审批流程。
+
+### 可能的触发条件
+
+1. 当前日期已经是订单入住当天。
+2. 订单仍处于 `confirmed` 状态。
+3. 管理员提交代取消申请。
+4. 另一名管理员批准申请。
+
+### 预期结果
+
+提交申请时就提示该订单已经不允许取消。
+
+### 实际可能结果
+
+申请可以成功创建，但批准时发生错误并回滚，形成无法正常批准的待处理申请。
+
+### 修复建议
+
+提交和审批阶段统一调用订单可取消性检查函数。
+
+```python
+def validate_cancellable(status, check_in):
+    if status not in ("pending", "confirmed"):
+        raise ValueError("订单当前状态不能取消。")
+
+    if date.today() >= date.fromisoformat(check_in):
+        raise ValueError("已超过允许取消的日期。")
+```
+
+审批阶段仍需重新检查，避免申请等待期间订单状态发生变化。
+
+---
+
+# 三、需要进一步运行测试或业务确认的问题（B类）
+
+以下问题均有明确的源码依据，但由于缺少部分运行环境、数据库约束或业务规则，不能直接认定已经造成实际故障。
+
+## D04 提前退房未处理剩余日期库存
+
+**文件名称：** `staff_service.py`  
+**函数名称：** `update_booking_flow()`  
+**具体行号：** 第296–299、311–356行  
+**问题类型：** 订单状态与库存一致性风险  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+"check_out": ("checked_in", "checked_out"),
+```
+
+```python
+UPDATE bookings
+SET status = ?
+WHERE id = ?
+```
+
+### 问题原因
+
+退房操作只更新订单状态，没有针对提前退房检查剩余住宿日期，也没有释放剩余日期库存。
+
+### 可能的触发条件
+
+顾客预订12月20日至12月25日，共5晚，于12月22日提前退房。
+
+### 预期结果
+
+如果系统允许提前退房并重新销售剩余房晚，应释放12月22日、23日、24日对应的库存。
+
+如果业务不允许提前退房，则应阻止该操作或进入专门处理流程。
+
+### 实际可能结果
+
+订单变为 `checked_out`，剩余日期仍保持原来的库存占用数量。
+
+### 修复建议
+
+明确提前退房政策，记录实际退房日期，并按政策在同一事务中处理尚未使用的库存。
+
+**验证重点：** 需要确认提前退房后的库存是否允许重新销售。正常按期退房无需释放过去日期的历史库存。
+
+---
+
+## D14 浮点数金额计算存在精度风险
+
+**文件名称：** `staff_service.py`、`hotel_service.py`、`booking_service.py`、`models.py`  
+**函数名称：** `update_daily_price()`、`search_room_types()`、`create_booking()`、`Booking`  
+**具体行号：** 分别为第489行、第186行、第123行、第82行  
+**问题类型：** 数学计算精度风险  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+price = float(price)
+```
+
+```python
+total_price += daily_price["price"]
+```
+
+```python
+total_amount += price["price"]
+```
+
+```python
+total_amount: float
+```
+
+### 问题原因
+
+二进制浮点数无法精确表示部分十进制金额。
+
+例如：
+
+```python
+0.1 + 0.2
+# 0.30000000000000004
+```
+
+### 可能的触发条件
+
+工作人员设置包含小数的房价，顾客连续预订多晚。
+
+### 预期结果
+
+订单金额按照明确的货币精度规则计算，并与展示金额保持一致。
+
+### 实际可能结果
+
+订单总金额可能出现多余的小数位，在金额比较、报表统计或后续结算时产生偏差。
+
+当前演示房价均为整数，未必能够直接暴露该问题。
+
+### 修复建议
+
+优先采用整数分存储金额。
+
+```python
+price_cents = 19990
+total_cents += price_cents
+```
+
+或者使用 `Decimal` 进行货币计算，并统一舍入规则。
+
+---
+
+## D19 用户名与手机号可能产生登录标识冲突
+
+**文件名称：** `auth_service.py`  
+**函数名称：** `register_customer()`、`login()`  
+**具体行号：** 第60–79、105–120行  
+**问题类型：** 用户身份识别歧义  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+SELECT id, username, phone, password_hash, role, is_active
+FROM users
+WHERE username = ? OR phone = ?
+```
+
+```python
+).fetchone()
+```
+
+### 问题原因
+
+登录时使用用户名或手机号进行联合查询，但仅获取第一条匹配记录。
+
+如果数据库只分别保证用户名唯一和手机号唯一，而没有限制两个字段之间的交叉重复，就可能出现多个匹配账号。
+
+### 可能的触发条件
+
+| 账号 | 用户名 | 手机号 |
+|---|---|---|
+| 用户A | 13800000001 | 13900000001 |
+| 用户B | ZhangSan | 13800000001 |
+
+用户B使用手机号 `13800000001` 登录。
+
+### 预期结果
+
+系统唯一确定用户B的身份。
+
+### 实际可能结果
+
+查询同时匹配用户A和用户B，`fetchone()` 可能取得非预期账号，导致合法密码无法通过验证。
+
+### 修复建议
+
+- 注册时禁止用户名与已有手机号交叉重复。
+- 或明确区分用户名登录和手机号登录。
+- 查询得到多个匹配账号时，应报告标识冲突。
+
+**验证重点：** 检查 `users` 表的唯一约束、触发器及界面用户名输入限制。
+
+---
+
+## D20 每日库存可能超过实际房间数量
+
+**文件名称：** `staff_service.py`、`hotel_service.py`  
+**函数名称：** `update_daily_inventory()`、`add_demo_data()`  
+**具体行号：** `staff_service.py` 第405–408、428–464行，`hotel_service.py` 第56–63、73–81行  
+**问题类型：** 库存边界条件错误  
+**严重程度：** 高
+
+### 相关源代码
+
+演示数据每种房型创建6间房：
+
+```python
+for room_number in range(1, 7):
+```
+
+库存修改时：
+
+```python
+if inventory is not None and total_rooms < inventory[1]:
+    raise ValueError(...)
+```
+
+```python
+UPDATE daily_inventory
+SET total_rooms = ?
+WHERE id = ?
+```
+
+### 问题原因
+
+函数检查了库存不能低于已预订数量，但没有根据 `rooms` 表检查物理房间数量上限。
+
+### 可能的触发条件
+
+某房型实际只有6间房，工作人员将某天的总库存修改为100间。
+
+### 预期结果
+
+在不允许超售的业务规则下，系统应拒绝超过实际可用房间数量的库存设置。
+
+### 实际可能结果
+
+如果数据库没有额外约束，系统可能允许顾客预订超过实际房间数量的订单。
+
+### 修复建议
+
+查询对应房型的实际可售房间数量。
+
+```python
+actual_rooms = connection.execute(
+    """
+    SELECT COUNT(*)
+    FROM rooms
+    WHERE room_type_id = ?
+    """,
+    (room_type_id,),
+).fetchone()[0]
+
+if total_rooms > actual_rooms:
+    raise ValueError("库存不能超过实际房间数量。")
+```
+
+**验证重点：** 确认系统是否支持超售、临时增加房源及数据库库存上限约束。
+
+---
+
+## D21 日期格式未统一可能导致库存及停售判断异常
+
+**文件名称：** `staff_service.py`、`booking_service.py`  
+**函数名称：** `update_daily_inventory()`、`update_daily_price()`、`create_stop_sale()`、`create_booking()`、`cancel_booking()`  
+**具体行号：** `staff_service.py` 第401、428–455、488、514–530、569–570、609行，`booking_service.py` 第18–19、81、168–169、278行  
+**问题类型：** 日期变量使用错误、数据一致性风险  
+**严重程度：** 高
+
+### 相关源代码
+
+```python
+date.fromisoformat(stay_date)
+```
+
+创建订单时：
+
+```python
+start = date.fromisoformat(check_in)
+end = date.fromisoformat(check_out)
+```
+
+库存查询时：
+
+```python
+date_text = stay_date.isoformat()
+```
+
+写入订单时：
+
+```python
+check_in,
+check_out,
+```
+
+取消订单时：
+
+```python
+if booking["check_in"] <= date.today().isoformat():
+```
+
+### 问题原因
+
+部分函数使用 `date.fromisoformat()` 验证日期后，仍然将原始输入字符串写入数据库。
+
+部分Python版本支持多种ISO日期表示形式，例如：
+
+```text
+2026-12-25
+20261225
+```
+
+两个字符串可以表示同一个日期，但直接进行字符串比较或数据库文本匹配时，结果可能不同。
+
+### 可能的触发条件
+
+工作人员使用 `20261225` 设置库存，而顾客使用 `2026-12-25` 查询房型。
+
+### 预期结果
+
+相同日期应匹配相同的库存、房价和停售记录。
+
+### 实际可能结果
+
+库存查询找不到对应记录，或者出现同一天的不同格式记录，停售判断及取消日期判断也可能受到影响。
+
+### 修复建议
+
+所有日期在进入数据库之前统一格式化。
+
+```python
+stay_date = date.fromisoformat(stay_date).isoformat()
+
+check_in = date.fromisoformat(check_in).isoformat()
+check_out = date.fromisoformat(check_out).isoformat()
+```
+
+日期大小判断应优先使用日期对象。
+
+```python
+if date.fromisoformat(booking["check_in"]) <= date.today():
+    ...
+```
+
+**验证重点：** Python版本、Tkinter日期输入控件和数据库日期格式约束。
+
+---
+
+## D22 订单编号存在重复风险且缺少重试机制
+
+**文件名称：** `booking_service.py`  
+**函数名称：** `create_booking()`  
+**具体行号：** 第141–146、211–213行  
+**问题类型：** 订单编号唯一性风险、数据库异常处理不足  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+order_number = (
+    f"DT{datetime.now():%y%m%d%H%M%S}"
+    f"{secrets.token_hex(2).upper()}"
+)
+```
+
+### 问题原因
+
+订单编号由秒级时间戳和2字节随机数构成。
+
+2字节随机数的可能取值数量为：
+
+\[
+2^{16}=65536
+\]
+
+同一秒内生成的订单存在随机部分重复的可能性。
+
+### 可能的触发条件
+
+同一秒内创建多笔订单，随机部分恰好发生碰撞。
+
+### 预期结果
+
+每笔订单均拥有唯一编号，发生编号冲突时能够重新生成。
+
+### 实际可能结果
+
+- 如果存在唯一约束，订单插入可能失败并回滚。
+- 如果不存在唯一约束，可能出现重复订单编号，影响后续按编号查询的准确性。
+
+### 修复建议
+
+增加随机部分长度，并在数据库为订单编号建立唯一约束。
+
+```python
+order_number = (
+    f"DT{datetime.now():%Y%m%d%H%M%S}"
+    f"{secrets.token_hex(8).upper()}"
+)
+```
+
+针对已经确定为订单编号重复的异常进行有限次数重试。
+
+**验证重点：** `bookings.order_number` 是否存在唯一约束。
+
+---
+
+## D23 管理员代取消日志未记录具体操作人员
+
+**文件名称：** `platform_service.py`  
+**函数名称：** `_cancel_booking_for_admin()`、`review_delegated_request()`  
+**具体行号：** 第652–656、677–684、742–748行  
+**问题类型：** 操作审计及数据库约束风险  
+**严重程度：** 中
+
+### 相关源代码
+
+```python
+_write_log(
+    connection,
+    None,
+    booking_id,
+    "admin_delegate_cancel_booking",
+    f"平台管理员代取消订单，原因：{reason}",
+)
+```
+
+### 问题原因
+
+管理员代取消订单时，传入日志函数的操作人员ID为 `None`。
+
+虽然复核申请的另一条日志记录了复核人员，但该条直接取消订单日志本身没有记录操作人员ID。
+
+### 可能的触发条件
+
+管理员提交代取消订单申请，另一名管理员批准。
+
+### 预期结果
+
+取消订单日志应能够明确追踪执行人员以及相关审批记录。
+
+### 实际可能结果
+
+- 如果 `operator_id` 允许为空，取消日志缺少直接操作人信息。
+- 如果存在非空约束，该日志写入可能失败，导致整个审批事务回滚。
+
+### 修复建议
+
+向取消函数传入复核人员ID。
+
+```python
+def _cancel_booking_for_admin(
+    connection,
+    booking,
+    reason,
+    reviewer_id
+):
+```
+
+```python
+_write_log(
+    connection,
+    reviewer_id,
+    booking_id,
+    "admin_delegate_cancel_booking",
+    f"平台管理员代取消订单，原因：{reason}",
+)
+```
+
+**验证重点：** `operation_logs.operator_id` 的非空约束及系统审计规则。
+
+---
+
+# 四、其他值得关注的代码问题
+
+以下内容属于补充审查意见，未计入前述23项缺陷统计。
+
+## 4.1 演示账号密码硬编码
+
+**涉及位置：**
+
+- `staff_service.py` 第7–10行。
+- `platform_service.py` 第7–11行。
+- `platform_service.py` 第90–101行。
+
+相关代码通过固定常量保存演示员工、管理员及复核人员的初始密码。
+
+```python
+DEMO_STAFF_PASSWORD = ...
+DEMO_ADMIN_PASSWORD = ...
+DEMO_REVIEWER_PASSWORD = ...
+```
+
+源码已经明确标注演示账号用于课程原型，因此本次没有直接认定为实际部署环境中的安全漏洞。
+
+如果后续用于正式环境，应关闭演示账号初始化功能，移除固定密码，并通过独立的初始化流程设置管理员凭据。
+
+## 4.2 身份ID类型不一致的风险
+
+**涉及文件：** `platform_service.py`  
+**涉及函数：** `set_account_active()`、`review_delegated_request()`  
+**具体行号：** 第350、631行
+
+```python
+if account_id == admin_user_id and not is_active:
+```
+
+```python
+if requester_id == reviewer_id:
+```
+
+Python中整数和对应的数字字符串不相等。
+
+```python
+1 == "1"  # False
+```
+
+如果调用方未统一ID类型，可能影响禁止停用本人账号、禁止复核本人申请等判断。
+
+实际影响需要检查界面参数类型及数据库ID字段定义。建议所有用户ID进入服务层时统一解析和验证。
+
+## 4.3 数据库完整性异常提示过于笼统
+
+**文件名称：** `auth_service.py`  
+**函数名称：** `register_customer()`  
+**具体行号：** 第92–94行
+
+```python
+except sqlite3.IntegrityError as error:
+    connection.rollback()
+    raise ValueError("这个用户名或手机号已经注册。") from error
+```
+
+`sqlite3.IntegrityError` 可能涉及唯一约束、非空约束、检查约束等多种完整性错误。
+
+全部解释为重复注册，可能导致用户收到错误提示。建议根据具体约束错误分类处理，并保留原始异常供内部排查。
+
+---
+
+# 五、订单状态转换专项分析
+
+根据所提供的源代码，当前主要订单状态转换关系如下。
+
+```mermaid
+flowchart TD
+    A["创建订单"] --> B["pending 待确认"]
+    B -->|酒店确认| C["confirmed 已确认"]
+    B -->|酒店拒绝| D["rejected 已拒绝"]
+    B -->|顾客或平台取消| E["cancelled 已取消"]
+    C -->|顾客或平台取消| E
+    C -->|办理入住| F["checked_in 已入住"]
+    F -->|办理退房| G["checked_out 已退房"]
+```
+
+整体状态转换框架基本合理，但缺少部分业务条件。
+
+| 状态转换 | 当前检查情况 | 分析结果 |
+|---|---|---|
+| 创建 → pending | 固定状态 | 未应用平台审核规则 |
+| pending → confirmed | 检查原状态 | 基本合理 |
+| pending → rejected | 检查原状态并释放库存 | 缺少库存更新结果检查 |
+| pending → cancelled | 检查状态、订单归属及日期 | 顾客账号有效性检查不足 |
+| confirmed → cancelled | 检查状态及日期 | 基本合理 |
+| confirmed → checked_in | 仅检查状态 | 缺少入住日期检查 |
+| checked_in → checked_out | 仅检查状态 | 提前退房处理有待确认 |
+| pending → 超时关闭 | 未发现对应逻辑 | 平台超时规则缺少业务实现 |
+
+建议完善后的状态转换关系如下。
+
+```mermaid
+flowchart TD
+    A["创建订单"] --> B{"是否需要酒店审核"}
+    B -->|需要| C["待确认"]
+    B -->|无需| D["已确认"]
+    C -->|确认| D
+    C -->|拒绝| E["已拒绝并释放库存"]
+    C -->|超时| F["超时关闭并释放库存"]
+    C -->|取消| G["已取消并释放库存"]
+    D -->|符合取消条件| G
+    D --> H{"是否符合入住日期"}
+    H -->|符合| I["已入住"]
+    H -->|不符合| J["拒绝操作"]
+    I --> K{"是否提前退房"}
+    K -->|否| L["已退房"]
+    K -->|是| M["按政策处理剩余库存"]
+    M --> L
+```
+
+其中超时关闭状态需要结合实际数据库允许的订单状态值设计。
+
+---
+
+# 六、库存与数据库事务专项分析
+
+## 6.1 库存一致性检查
+
+系统应维持以下基本约束。
+
+\[
+0\leq booked\_rooms\leq total\_rooms
+\]
+
+可售房间数量计算公式为：
+
+\[
+available\_rooms=total\_rooms-booked\_rooms
+\]
+
+根据源码，各操作对库存的处理情况如下。
+
+| 操作 | 库存变化 | 检查 rowcount | 显式事务 | 评价 |
+|---|---:|---|---|---|
+| 顾客创建订单 | 每晚 +1 | 是 | 是 | 较合理 |
+| 顾客取消订单 | 每晚 -1 | 是 | 是 | 较合理 |
+| 酒店确认订单 | 不变 | 不涉及 | 是 | 合理，创建时已经占用 |
+| 酒店拒绝订单 | 每晚 -1 | 否 | 是 | 存在一致性风险 |
+| 管理员代取消 | 每晚 -1 | 否 | 是 | 存在一致性风险 |
+| 办理入住 | 不变 | 不涉及 | 是 | 缺少日期检查 |
+| 正常退房 | 不变 | 不涉及 | 是 | 符合按日期管理库存的方式 |
+| 提前退房 | 不变 | 不涉及 | 是 | 需要确认业务规则 |
+| 超时关闭 | 未发现处理 | 未发现 | 未发现 | 缺少相应实现 |
+
+## 6.2 已有的合理事务处理
+
+`booking_service.py` 第40行：
+
+```python
+connection.execute("BEGIN IMMEDIATE")
+```
+
+第129–139行：
+
+```python
+UPDATE daily_inventory
+SET booked_rooms = booked_rooms + 1
+WHERE room_type_id = ?
+AND stay_date = ?
+AND total_rooms - booked_rooms >= 1
+```
+
+```python
+if result.rowcount != 1:
+    raise ValueError(...)
+```
+
+第211–216行：
+
+```python
+except Exception:
+    connection.rollback()
+    raise
+
+finally:
+    connection.close()
+```
+
+这部分具有以下优点：
+
+- 使用显式写事务降低并发预订时的数据竞争。
+- 更新库存时再次检查剩余数量。
+- 检查数据库实际更新行数。
+- 操作失败时回滚事务。
+- 通过 `finally` 关闭数据库连接。
+
+因此，本次**没有将创建订单时必然发生并发超卖、缺少事务回滚或数据库连接泄漏列为已确认缺陷**。现有源码已经采取了相应防护措施，实际并发效果仍可通过运行测试进一步验证。
+
+---
+
+# 七、建议补充的动态测试用例
+
+针对静态分析发现的问题，建议优先执行以下测试。
+
+| 用例编号 | 测试内容 | 测试数据或操作 | 预期结果 | 对应问题 |
+|---|---|---|---|---|
+| TC01 | 关闭酒店审核 | 设置规则为false后创建订单 | 订单自动确认 | D01 |
+| TC02 | 待确认订单超时 | 设置超时1分钟并等待超时 | 关闭订单并释放库存 | D02 |
+| TC03 | 提前入住 | 对7天后的订单办理入住 | 拒绝普通入住操作 | D03 |
+| TC04 | 过期入住 | 对超过退房日期的订单办理入住 | 拒绝入住 | D03 |
+| TC05 | 提前退房 | 预订5晚，入住2晚后退房 | 按政策处理剩余库存 | D04 |
+| TC06 | 拒单库存异常 | 测试库中缺失一晚库存记录 | 整个拒单事务回滚 | D05 |
+| TC07 | 代取消库存异常 | 测试库中某晚已预订量为0 | 审批及取消事务回滚 | D06 |
+| TC08 | 停用顾客账号 | 登录后停用账号，再查询订单 | 拒绝操作 | D07 |
+| TC09 | 多酒店员工分配 | 为第二家酒店创建员工 | 正确关联目标酒店 | D08 |
+| TC10 | 查询历史日期 | 入住日期为昨天 | 提示日期无效 | D09 |
+| TC11 | 非整数入住人数 | 1.5人 | 拒绝输入 | D10 |
+| TC12 | 非法手机号 | abc、123 | 拒绝输入 | D11 |
+| TC13 | 过短密码 | 管理员创建账号时输入1位密码 | 拒绝创建 | D12 |
+| TC14 | 非有限房价 | NaN、Infinity | 拒绝保存 | D13 |
+| TC15 | 金额精度 | 多晚小数房价累计 | 金额精确到规定货币单位 | D14 |
+| TC16 | 小数库存 | 5.9、-0.5 | 拒绝保存 | D15 |
+| TC17 | 字符串账号状态 | `"0"`、`"false"` | 正确解析或拒绝参数 | D16 |
+| TC18 | 缺失平台规则 | 更新不存在的规则记录 | 报告更新失败 | D17 |
+| TC19 | 入住当天申请取消 | 当天提交代取消申请 | 提交阶段拒绝 | D18 |
+| TC20 | 登录标识冲突 | 用户名与其他账号手机号相同 | 唯一识别或拒绝冲突 | D19 |
+| TC21 | 库存超过房间数量 | 6间房设置100间库存 | 按库存政策限制 | D20 |
+| TC22 | 不同日期格式 | 紧凑日期与标准日期混用 | 统一日期记录 | D21 |
+| TC23 | 重复订单编号 | 在测试环境模拟编号重复 | 重新生成或安全失败 | D22 |
+| TC24 | 管理员取消日志 | 完成一次双人审批代取消 | 可追踪具体操作人员 | D23 |
+| TC25 | 并发预订最后一间房 | 两个独立连接同时预订 | 仅一笔订单成功 | 事务验证 |
+| TC26 | 多晚预订中途失败 | 模拟第二晚库存更新失败 | 所有库存更新均回滚 | 事务验证 |
+
+以上为设计的测试用例，尚未执行，不代表已经复现。
+
+---
+
+# 八、静态分析结论
+
+本次对酒店预订系统六个Python源文件共2324行代码进行了静态分析，共识别23项主要问题及潜在风险，其中15项能够通过源代码直接确定，8项需要进一步运行测试或结合数据库结构及业务规则确认。
+
+系统已经采用参数化SQL查询、密码加盐哈希、显式数据库事务、订单归属检查及库存条件更新等合理措施。在所提供的代码中，未发现明确的未定义局部变量引用、订单住宿天数计算错误或创建订单时缺少库存回滚的问题。
+
+目前主要缺陷集中在以下方面：
+
+1. **平台规则与订单业务逻辑脱节。** 酒店审核规则和订单超时规则未在所提供的核心订单代码中得到完整应用。
+2. **订单状态转换条件不完整。** 办理入住缺少日期检查，提前退房的库存处理尚不明确。
+3. **库存释放逻辑不统一。** 顾客取消订单具有较严格的库存检查，但酒店拒单和管理员代取消缺少相同保障。
+4. **输入合法性检查不足。** 入住人数、房间数量、房价、手机号和账号状态等参数存在类型或边界校验问题。
+5. **权限控制存在不一致。** 停用顾客账号的业务权限及多酒店员工权限分配需要完善。
+
+建议优先修复 **D01、D02、D03、D05、D06、D07、D08、D13和D16**，随后补充数据库约束检查、异常事务测试和多用户并发测试，以降低订单状态错误、房间库存异常及权限分配错误对系统核心业务造成的影响。

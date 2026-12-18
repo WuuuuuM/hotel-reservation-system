@@ -1,0 +1,10 @@
+{
+    "input": {
+        "total_rooms": 1,
+        "booked_rooms": 1
+    },
+    "expected": 0,
+    "original_result": 0,
+    "injected_result": 2,
+    "reproduced": true
+}
