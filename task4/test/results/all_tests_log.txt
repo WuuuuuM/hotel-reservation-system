@@ -1,0 +1,27 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4
+plugins: platformdirs-4.16.0, cov-7.1.0
+[1mcollecting ... [0mcollected 16 items
+
+test/integration/test_booking_flow.py::test_booking_flow [32mPASSED[0m[32m          [  6%][0m
+test/test_environment.py::test_database_isolation [32mPASSED[0m[32m                 [ 12%][0m
+test/unit/test_hotel_service.py::test_01_normal_search [32mPASSED[0m[32m            [ 18%][0m
+test/unit/test_hotel_service.py::test_02_unknown_city [32mPASSED[0m[32m             [ 25%][0m
+test/unit/test_hotel_service.py::test_03_zero_guests [32mPASSED[0m[32m              [ 31%][0m
+test/unit/test_hotel_service.py::test_04_negative_guests [32mPASSED[0m[32m          [ 37%][0m
+test/unit/test_hotel_service.py::test_05_exact_capacity [32mPASSED[0m[32m           [ 43%][0m
+test/unit/test_hotel_service.py::test_06_three_guests [32mPASSED[0m[32m             [ 50%][0m
+test/unit/test_hotel_service.py::test_07_exceed_capacity [32mPASSED[0m[32m          [ 56%][0m
+test/unit/test_hotel_service.py::test_08_same_date [32mPASSED[0m[32m                [ 62%][0m
+test/unit/test_hotel_service.py::test_09_reversed_date [32mPASSED[0m[32m            [ 68%][0m
+test/unit/test_hotel_service.py::test_10_invalid_date [32mPASSED[0m[32m             [ 75%][0m
+test/unit/test_hotel_service.py::test_11_sold_out [32mPASSED[0m[32m                 [ 81%][0m
+test/unit/test_hotel_service.py::test_12_stop_sales [32mPASSED[0m[32m               [ 87%][0m
+test/unit/test_hotel_service.py::test_13_two_night_price [32mPASSED[0m[32m          [ 93%][0m
+test/unit/test_hotel_service.py::test_14_minimum_inventory [32mPASSED[0m[32m        [100%][0m
+
+- generated xml file: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\test\results\all_tests.xml -
+[32m============================= [32m[1m16 passed[0m[32m in 2.60s[0m[32m ==============================[0m
+

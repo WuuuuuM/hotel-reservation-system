@@ -1,0 +1,72 @@
+# Desti酒店预订系统持续集成工作流
+# 实验四：软件分析、测试与修复
+
+name: Desti Hotel CI
+
+# 显示本次运行的触发事件及分支名称
+run-name: Desti Hotel CI - ${{ github.event_name }} - ${{ github.ref_name }}
+
+# 每次推送代码时自动运行
+# 同时允许在GitHub Actions页面手动运行
+on:
+  push:
+  workflow_dispatch:
+
+# 工作流只需要读取仓库内容
+permissions:
+  contents: read
+
+jobs:
+
+  test:
+
+    # 任务名称及触发事件
+    name: Automated Tests - ${{ github.event_name }}
+
+    # 使用GitHub提供的Ubuntu运行环境
+    runs-on: ubuntu-latest
+
+    # 限制任务最长执行时间
+    timeout-minutes: 10
+
+    # 所有命令默认在实验四目录中执行
+    defaults:
+      run:
+        working-directory: task4
+
+    steps:
+
+      # 第一步：获取仓库最新代码
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # 第二步：配置Python运行环境
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # 第三步：安装自动化测试依赖
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+          python --version
+          python -m pytest --version
+
+      # 第四步：检查测试数据库是否正确隔离
+      - name: Verify database isolation
+        run: |
+          python -m pytest test/test_environment.py -v -s
+
+      # 第五步：执行全部单元测试
+      # 同时统计酒店查询模块的代码行覆盖率
+      # 当覆盖率低于80%时将任务标记为失败
+      - name: Run unit tests and coverage
+        run: |
+          python -m pytest test/unit -v --cov=hotel_service --cov-report=term-missing --cov-fail-under=80
+
+      # 第六步：执行跨模块集成测试
+      - name: Run integration tests
+        run: |
+          python -m pytest test/integration -v -s --tb=short

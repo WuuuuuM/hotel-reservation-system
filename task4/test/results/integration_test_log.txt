@@ -1,0 +1,44 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4
+plugins: platformdirs-4.16.0, cov-7.1.0
+[1mcollecting ... [0mcollected 1 item
+
+test/integration/test_booking_flow.py::test_booking_flow 
+=================================================================
+Desti酒店预订系统集成测试
+=================================================================
+[01 PASS] 顾客注册并登录成功
+顾客账号： test_customer
+管理员A： desti_admin
+管理员B： desti_reviewer
+入住日期： 2026-12-20
+退房日期： 2026-12-22
+住宿时长：2晚
+[02 PASS] 酒店查询成功，初始库存： [6, 6]
+订单编号： DT261218174142E2F0
+订单金额： 1426.0
+[03 PASS] 顾客提交预订 订单状态： pending 库存： [5, 5]
+[04 PASS] 酒店确认订单 订单状态： confirmed 库存： [5, 5]
+[05 PASS] 管理员A提交代取消申请 订单状态： confirmed 库存： [5, 5]
+系统权限提示： 发起申请的管理员不能复核自己的申请。
+[06 PASS] 系统成功阻止管理员自审 订单状态： confirmed 库存： [5, 5]
+[07 PASS] 管理员B批准申请 订单状态： cancelled 库存： [6, 6]
+[08 PASS] 操作日志检查通过
+该订单关联的日志数量： 5
+实际执行代取消次数： 1
+
+=================================================================
+全部业务流程验证通过
+参与模块数量：7
+最终订单状态：已取消
+最终库存： [6, 6]
+双人复核机制：正常
+操作日志记录：正常
+=================================================================
+[32mPASSED[0m
+
+- generated xml file: C:\Users\34974\Documents\GitHub\hotel-reservation-system\task4\test\results\integration_results.xml -
+[32m============================== [32m[1m1 passed[0m[32m in 1.39s[0m[32m ==============================[0m
+
