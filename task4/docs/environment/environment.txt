@@ -1,0 +1,8 @@
+Python: 3.12.7
+System: Windows-11-10.0.26300-SP0
+SQLite: 3.45.3
+pytest==9.2.0
+pytest-cov==7.1.0
+pylint==4.2.0
+crosshair-tool==0.0.118
+z3-solver==5.5.0.0

@@ -1,0 +1,25 @@
+# Python缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# Jupyter自动保存文件
+.ipynb_checkpoints/
+*-checkpoint.py
+
+# SQLite数据库
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 测试缓存
+.pytest_cache/
+.coverage
+.coverage.*
+.hypothesis/
+
+# 独立Python环境
+.venv/

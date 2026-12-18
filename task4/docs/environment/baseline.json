@@ -1,0 +1,67 @@
+[
+    {
+        "file": "auth_service.py",
+        "total_lines": 132,
+        "sha256": "7c70ec0628ffa6fffbdbdef961e1d762ad003acfdf0afc65adba0266555454fc"
+    },
+    {
+        "file": "booking_service.py",
+        "total_lines": 337,
+        "sha256": "2f9873e2b94241a20582bf9160862649288b63c18ad24a2a22fc4ee364c04a6f"
+    },
+    {
+        "file": "database.py",
+        "total_lines": 143,
+        "sha256": "c6b84a10667f2fd0bbf096ff58c42cfdeafcd19479d910dc55118d05b22b29af"
+    },
+    {
+        "file": "hotel_service.py",
+        "total_lines": 204,
+        "sha256": "c95cf351ab28465ec8068d846ee88c82dfc93dd2b33fd148dcf270c9c452afc1"
+    },
+    {
+        "file": "main.py",
+        "total_lines": 18,
+        "sha256": "4bea069a6ca5f722cf979eccbaf67efe351214311d9e09cf6d2898f7d0a4e175"
+    },
+    {
+        "file": "models.py",
+        "total_lines": 84,
+        "sha256": "18ccf6f61114f7b46c86fd79c90a9465c7c7168476102747be873db7666607cd"
+    },
+    {
+        "file": "platform_main.py",
+        "total_lines": 21,
+        "sha256": "23e3394240e820be619429d6675cb1b8ff2a7339e4f9f50cf51c6674fcfa46fd"
+    },
+    {
+        "file": "platform_service.py",
+        "total_lines": 777,
+        "sha256": "ed8ed3a92d8d1c52339f5f4d69de2c63dac15b5d0417016c0f199677cba6dcec"
+    },
+    {
+        "file": "platform_ui.py",
+        "total_lines": 903,
+        "sha256": "8190a4785eee84dfa739fdef180e7a3483a3ddf82fa01a836a744abd81c01390"
+    },
+    {
+        "file": "staff_main.py",
+        "total_lines": 22,
+        "sha256": "ccdb94dc0a0ba2dd036e4d0bbfb2af0330d37062f2b2b4248d9a1642e8c08e27"
+    },
+    {
+        "file": "staff_service.py",
+        "total_lines": 790,
+        "sha256": "a118dd7be6f202b51f47fcaf64b813c8537367568bbce23a7871b70d3e7c7b45"
+    },
+    {
+        "file": "staff_ui.py",
+        "total_lines": 914,
+        "sha256": "3507ce1a50328113b90c72f81f5b20fe5f64dab8b87f4e401f49361c35e22245"
+    },
+    {
+        "file": "ui.py",
+        "total_lines": 1043,
+        "sha256": "33e3918c62167d776d6821c2f2dfa9772e79b47add734a0b37442af2a508c47f"
+    }
+]
